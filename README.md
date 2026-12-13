@@ -9,6 +9,7 @@ English | [简体中文](README.zh-CN.md) | [Documentation](https://scienjus.git
 [![CI](https://github.com/ScienJus/kairos/actions/workflows/ci.yml/badge.svg)](https://github.com/ScienJus/kairos/actions/workflows/ci.yml)
 [![Security](https://github.com/ScienJus/kairos/actions/workflows/security.yml/badge.svg)](https://github.com/ScienJus/kairos/actions/workflows/security.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Kairos on Glama](https://glama.ai/mcp/servers/ScienJus/kairos/badges/score.svg)](https://glama.ai/mcp/servers/ScienJus/kairos)
 
 Running several AI agents against one goal creates a coordination problem: two sessions can start the same job, useful results can disappear with a closed conversation, and human feedback may never reach the next executor.
 
