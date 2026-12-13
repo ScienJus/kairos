@@ -9,6 +9,7 @@
 [![CI](https://github.com/ScienJus/kairos/actions/workflows/ci.yml/badge.svg)](https://github.com/ScienJus/kairos/actions/workflows/ci.yml)
 [![Security](https://github.com/ScienJus/kairos/actions/workflows/security.yml/badge.svg)](https://github.com/ScienJus/kairos/actions/workflows/security.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Kairos 在 Glama 上的评分](https://glama.ai/mcp/servers/ScienJus/kairos/badges/score.svg)](https://glama.ai/mcp/servers/ScienJus/kairos)
 
 当多个 AI Agent 围绕同一个目标工作时，难点不只是让它们开始执行：两个会话可能重复做同一件事，结果可能随着对话关闭而丢失，人工反馈也可能无法传给下一位执行者。
 
