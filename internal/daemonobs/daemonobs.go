@@ -19,6 +19,7 @@ var (
 	ErrConflict  = errors.New("daemon report conflict")
 )
 
+const EventRetention = 30 * 24 * time.Hour
 const StaleAfter = 45 * time.Second
 const MaxPageLimit = 200
 
@@ -97,6 +98,8 @@ type Instance struct {
 }
 
 type ListFilter struct {
+	Attention      bool
+	AsOf           time.Time
 	AgentID        string
 	IncludeHistory bool
 	Limit          int
@@ -105,6 +108,7 @@ type ListFilter struct {
 }
 
 type InstanceCursor struct {
+	Priority     int       `json:"priority,omitempty"`
 	LastReportAt time.Time `json:"last_report_at"`
 	ID           string    `json:"id"`
 }
@@ -113,8 +117,11 @@ type Store interface {
 	RegisterDaemon(context.Context, Instance) (Instance, bool, error)
 	SaveDaemonReport(context.Context, string, string, Report, time.Time) error
 	GetDaemon(context.Context, string) (Instance, error)
-	ListDaemons(context.Context, ListFilter) ([]Instance, error)
-	ListDaemonEvents(context.Context, string, int, int64) ([]Event, error)
+	ListDaemons(context.Context, ListFilter) ([]Overview, error)
+	LoadDaemonTitles(context.Context, map[WorkRef]Titles) error
+	ListDaemonRuns(context.Context, Scope, time.Time, int, *RunCursor) ([]Run, error)
+	WalkDaemonHealth(context.Context, Scope, time.Time, time.Time, func(Event, string)) (bool, error)
+	ListDaemonEvents(context.Context, string, time.Time, int, int64, string) ([]Event, error)
 }
 
 type Service struct {
@@ -166,32 +173,40 @@ func (s *Service) Get(ctx context.Context, id string) (Instance, error) {
 	return withConnectivity(instance, s.now()), nil
 }
 
-func (s *Service) List(ctx context.Context, filter ListFilter) ([]Instance, error) {
+func (s *Service) List(ctx context.Context, filter ListFilter) ([]Overview, error) {
 	if filter.Limit < 1 || filter.Limit > MaxPageLimit {
 		return nil, fmt.Errorf("%w: limit must be 1..%d", ErrInvalid, MaxPageLimit)
 	}
-	now := s.now()
+	now := s.now().UTC().Truncate(time.Microsecond)
+	filter.AsOf = now
 	if !filter.IncludeHistory {
-		filter.Since = now.Add(-30 * 24 * time.Hour)
+		filter.Since = now.Add(-EventRetention)
 	}
 	values, err := s.store.ListDaemons(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
-	for i := range values {
-		values[i] = withConnectivity(values[i], now)
-	}
 	if values == nil {
-		values = []Instance{}
+		values = []Overview{}
 	}
-	return values, nil
+	views := make([]*View, len(values))
+	for i := range values {
+		values[i].Instance = withConnectivity(values[i].Instance, now)
+		views[i] = &values[i].View
+	}
+	return values, s.titles(ctx, views, nil)
 }
 
 func (s *Service) Events(ctx context.Context, id string, limit int, before int64) ([]Event, error) {
+	return s.DispatchEvents(ctx, id, limit, before, "")
+}
+
+func (s *Service) DispatchEvents(ctx context.Context, id string, limit int, before int64, dispatchID string) ([]Event, error) {
 	if !uuidPattern.MatchString(id) || limit < 1 || limit > MaxPageLimit || before < 0 {
 		return nil, fmt.Errorf("%w: invalid event query", ErrInvalid)
 	}
-	values, err := s.store.ListDaemonEvents(ctx, id, limit, before)
+	since := s.now().UTC().Truncate(time.Microsecond).Add(-EventRetention)
+	values, err := s.store.ListDaemonEvents(ctx, id, since, limit, before, dispatchID)
 	if values == nil {
 		values = []Event{}
 	}
@@ -202,7 +217,7 @@ func withConnectivity(value Instance, now time.Time) Instance {
 	value.AsOf = now.UTC().Truncate(time.Microsecond)
 	if value.Lifecycle == "stopped" {
 		value.Connectivity = "stopped"
-	} else if now.Sub(value.LastReportAt) > StaleAfter {
+	} else if value.AsOf.Sub(value.LastReportAt) > StaleAfter {
 		value.Connectivity = "stale"
 	} else {
 		value.Connectivity = "reporting"

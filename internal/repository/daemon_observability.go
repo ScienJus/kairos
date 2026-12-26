@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/ScienJus/kairos/internal/daemonobs"
@@ -64,30 +63,18 @@ func (r *SQLRepository) RegisterDaemon(ctx context.Context, value daemonobs.Inst
 
 func (r *SQLRepository) SaveDaemonReport(ctx context.Context, agentID, id string, report daemonobs.Report, now time.Time) error {
 	err := r.withWriteTransaction(ctx, func(store *sqlStore) error {
-		query := "SELECT agent_id, last_revision, lifecycle, payload FROM daemon_instances WHERE id = ?"
+		query := "SELECT " + daemonColumns + " FROM daemon_instances WHERE id = ?"
 		if r.dialect == dialectPostgres {
 			query += " FOR UPDATE"
 		}
-		var storedAgentID, storedLifecycle, raw string
-		var storedRevision int64
-		err := store.tx.QueryRowContext(ctx, rebind(r.dialect, query), id).Scan(&storedAgentID, &storedRevision, &storedLifecycle, &raw)
-		if errors.Is(err, sql.ErrNoRows) {
-			return daemonobs.ErrNotFound
-		}
+		value, err := scanDaemon(store.tx.QueryRowContext(ctx, rebind(r.dialect, query), id))
 		if err != nil {
-			return normalizeError(err)
-		}
-		var value daemonobs.Instance
-		if err := json.Unmarshal([]byte(raw), &value); err != nil {
 			return err
 		}
-		value.AgentID = storedAgentID
-		value.LastRevision = storedRevision
-		value.Lifecycle = storedLifecycle
-		if storedAgentID != agentID {
+		if value.AgentID != agentID {
 			return daemonobs.ErrForbidden
 		}
-		if report.ActiveCount > value.Slots || (storedLifecycle == "stopped" && report.Lifecycle != "stopped" && report.Revision > storedRevision) {
+		if report.ActiveCount > value.Slots || (value.Lifecycle == "stopped" && report.Lifecycle != "stopped" && report.Revision > value.LastRevision) {
 			return daemonobs.ErrConflict
 		}
 		for _, event := range report.Events {
@@ -97,15 +84,15 @@ func (r *SQLRepository) SaveDaemonReport(ctx context.Context, agentID, id string
 				return err
 			}
 			insert := rebind(r.dialect, `INSERT INTO daemon_events
-				(instance_id, sequence, kind, occurred_at, received_at, work_item_id, task_id, claim_id, payload)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (instance_id, sequence) DO NOTHING`)
+				(instance_id, sequence, kind, occurred_at, received_at, work_item_id, task_id, claim_id, dispatch_id, dispatch_result, payload)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (instance_id, sequence) DO NOTHING`)
 			_, err = store.tx.ExecContext(ctx, insert, id, event.Sequence, event.Kind, databaseTime(event.OccurredAt), databaseTime(now),
-				optionalString(event.WorkItemID), optionalString(event.TaskID), optionalString(event.ClaimID), string(payload))
+				optionalString(event.WorkItemID), optionalString(event.TaskID), optionalString(event.ClaimID), optionalString(event.DispatchID), dispatchResult(event), string(payload))
 			if err != nil {
 				return normalizeError(err)
 			}
 		}
-		if report.Revision <= storedRevision {
+		if report.Revision <= value.LastRevision {
 			return nil
 		}
 		value.LastRevision = report.Revision
@@ -115,7 +102,8 @@ func (r *SQLRepository) SaveDaemonReport(ctx context.Context, agentID, id string
 		value.ActiveCount = report.ActiveCount
 		value.ActiveDispatches = append([]daemonobs.Dispatch{}, report.ActiveDispatches...)
 		value.OmittedActiveCount = report.OmittedActiveCount
-		value.DroppedEvents = report.DroppedEvents
+		// The counter describes the process lifetime, even when a later snapshot omits it.
+		value.DroppedEvents = max(value.DroppedEvents, report.DroppedEvents)
 		if report.Lifecycle == "stopped" && value.StoppedAt == nil {
 			stopped := normalizeTime(now)
 			value.StoppedAt = &stopped
@@ -146,91 +134,59 @@ func optionalTime(value *time.Time) any {
 	return databaseTime(*value)
 }
 
-func loadDaemon(ctx context.Context, tx *sql.Tx, dialect dialect, id string) (daemonobs.Instance, error) {
-	var agentID, lifecycle, raw string
-	var lastRevision int64
-	query := rebind(dialect, "SELECT agent_id, last_revision, lifecycle, payload FROM daemon_instances WHERE id = ?")
-	err := tx.QueryRowContext(ctx, query, id).Scan(&agentID, &lastRevision, &lifecycle, &raw)
+const daemonColumns = "id,agent_id,registered_at,last_report_at,stopped_at,last_revision,lifecycle,health,active_count,payload"
+
+// Keep the snapshot consistent with the columns used for ownership, ordering
+// and lifecycle decisions on both reads and subsequent reports.
+func scanDaemon(row interface{ Scan(...any) error }, extra ...any) (daemonobs.Instance, error) {
+	var v daemonobs.Instance
+	var registered, last scannedTime
+	var stopped nullableScannedTime
+	var raw string
+	fields := []any{&v.ID, &v.AgentID, &registered, &last, &stopped, &v.LastRevision, &v.Lifecycle, &v.Health, &v.ActiveCount, &raw}
+	err := row.Scan(append(fields, extra...)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return daemonobs.Instance{}, daemonobs.ErrNotFound
 	}
 	if err != nil {
 		return daemonobs.Instance{}, normalizeError(err)
 	}
-	var result daemonobs.Instance
-	if err := json.Unmarshal([]byte(raw), &result); err != nil {
-		return result, err
+	value, err := decodeJSON[daemonobs.Instance](raw)
+	if err != nil {
+		return daemonobs.Instance{}, err
 	}
-	result.AgentID = agentID
-	result.LastRevision = lastRevision
-	result.Lifecycle = lifecycle
-	return result, nil
+	value.ID, value.AgentID = v.ID, v.AgentID
+	value.RegisteredAt, value.LastReportAt = registered.Time, last.Time
+	value.StoppedAt = nil
+	if stopped.Valid {
+		value.StoppedAt = &stopped.Time
+	}
+	value.LastRevision, value.Lifecycle = v.LastRevision, v.Lifecycle
+	value.Health, value.ActiveCount = v.Health, v.ActiveCount
+	return value, nil
+}
+
+func loadDaemon(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, dialect dialect, id string) (daemonobs.Instance, error) {
+	query := rebind(dialect, "SELECT "+daemonColumns+" FROM daemon_instances WHERE id = ?")
+	return scanDaemon(db.QueryRowContext(ctx, query, id))
 }
 
 func (r *SQLRepository) GetDaemon(ctx context.Context, id string) (daemonobs.Instance, error) {
-	var raw string
-	err := r.db.QueryRowContext(ctx, rebind(r.dialect, "SELECT payload FROM daemon_instances WHERE id = ?"), id).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return daemonobs.Instance{}, daemonobs.ErrNotFound
-	}
-	if err != nil {
-		return daemonobs.Instance{}, normalizeError(err)
-	}
-	var result daemonobs.Instance
-	if err := json.Unmarshal([]byte(raw), &result); err != nil {
-		return result, err
-	}
-	return result, nil
+	return loadDaemon(ctx, r.db, r.dialect, id)
 }
 
-func (r *SQLRepository) ListDaemons(ctx context.Context, filter daemonobs.ListFilter) ([]daemonobs.Instance, error) {
-	conditions := []string{}
-	args := []any{}
-	if filter.AgentID != "" {
-		conditions = append(conditions, "agent_id = ?")
-		args = append(args, filter.AgentID)
-	}
-	if !filter.IncludeHistory {
-		conditions = append(conditions, "last_report_at >= ?")
-		args = append(args, databaseTime(filter.Since))
-	}
-	if filter.Before != nil {
-		conditions = append(conditions, "(last_report_at < ? OR (last_report_at = ? AND id > ?))")
-		value := databaseTime(filter.Before.LastReportAt)
-		args = append(args, value, value, filter.Before.ID)
-	}
-	query := "SELECT payload FROM daemon_instances"
-	if len(conditions) > 0 {
-		query += " WHERE " + strings.Join(conditions, " AND ")
-	}
-	query += " ORDER BY last_report_at DESC, id LIMIT ?"
-	args = append(args, filter.Limit+1)
-	rows, err := r.db.QueryContext(ctx, rebind(r.dialect, query), args...)
-	if err != nil {
-		return nil, normalizeError(err)
-	}
-	defer rows.Close()
-	result := []daemonobs.Instance{}
-	for rows.Next() {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
-			return nil, err
-		}
-		var value daemonobs.Instance
-		if err := json.Unmarshal([]byte(raw), &value); err != nil {
-			return nil, err
-		}
-		result = append(result, value)
-	}
-	return result, normalizeError(rows.Err())
-}
-
-func (r *SQLRepository) ListDaemonEvents(ctx context.Context, id string, limit int, before int64) ([]daemonobs.Event, error) {
+func (r *SQLRepository) ListDaemonEvents(ctx context.Context, id string, since time.Time, limit int, before int64, dispatchID string) ([]daemonobs.Event, error) {
 	if _, err := r.GetDaemon(ctx, id); err != nil {
 		return nil, err
 	}
-	query := "SELECT payload, received_at FROM daemon_events WHERE instance_id = ?"
-	args := []any{id}
+	query := "SELECT payload, received_at FROM daemon_events WHERE instance_id = ? AND received_at >= ?"
+	args := []any{id, databaseTime(since)}
+	if dispatchID != "" {
+		query += " AND dispatch_id = ?"
+		args = append(args, dispatchID)
+	}
 	if before > 0 {
 		query += " AND sequence < ?"
 		args = append(args, before)
@@ -264,7 +220,7 @@ func (r *SQLRepository) PruneDaemonObservations(ctx context.Context, now time.Ti
 		query  string
 		cutoff time.Time
 	}{
-		{"DELETE FROM daemon_events WHERE (instance_id, sequence) IN (SELECT instance_id, sequence FROM daemon_events WHERE received_at < ? ORDER BY received_at LIMIT 500)", now.Add(-30 * 24 * time.Hour)},
+		{"DELETE FROM daemon_events WHERE (instance_id, sequence) IN (SELECT instance_id, sequence FROM daemon_events WHERE received_at < ? ORDER BY received_at LIMIT 500)", now.Add(-daemonobs.EventRetention)},
 		{"DELETE FROM daemon_instances WHERE id IN (SELECT id FROM daemon_instances WHERE last_report_at < ? ORDER BY last_report_at LIMIT 100)", now.Add(-90 * 24 * time.Hour)},
 	} {
 		for {

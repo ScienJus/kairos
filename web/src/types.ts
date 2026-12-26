@@ -13,6 +13,7 @@ export interface DaemonDispatch {
   attempts: number; started_at: string
 }
 export interface DaemonInstance {
+  active_titles: Array<DaemonTitles & { dispatch_id: string }>
   id: string; name: string; agent_id: string; process_started_at: string; registered_at: string
   last_report_at: string; stopped_at: string | null; daemon_version: string; adapter: string
   slots: number; tags: string[]; lifecycle: 'running' | 'stopping' | 'stopped'
@@ -24,6 +25,30 @@ export interface DaemonEvent {
   sequence: number; kind: string; candidate_kind: DaemonDispatch['candidate_kind'] | null; occurred_at: string; received_at: string
   dispatch_id: string | null; work_item_id: string | null; task_id: string | null; claim_id: string | null
   details: { reason?: string; state?: string; outcome?: string; applied?: boolean; attempts?: number; duration_ms?: number }
+}
+
+export type DaemonScope = 'instance' | 'agent'
+export type DaemonWindow = '24h' | '7d'
+interface DaemonTitles { work_item_title: string | null; task_title: string | null }
+export interface DaemonOverview extends DaemonInstance { dispatches_24h: number; incidents_24h: number }
+export interface DaemonRun extends DaemonTitles {
+  instance_id: string
+  end: DaemonEvent
+  result: 'incident' | 'declined' | 'applied' | 'unconfirmed' | 'stopped'
+}
+export interface DaemonHealthReport {
+  as_of: string
+  dispatches: number
+  incidents: number
+  applied: number
+  retried: number
+  pauses: number
+  quarantined: number
+  consecutive_incidents: number
+  last_applied_at: string | null
+  reasons: Array<{ reason: string; count: number }>
+  has_gaps: boolean
+  buckets: Array<{ start: string; dispatches: number; incidents: number }>
 }
 
 export interface DefinitionBinding { id: string; version: number; mode: Mode }

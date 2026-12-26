@@ -119,7 +119,7 @@ Actor ID 必须包含非空白字符，且不能等于 `.` 或 `..`。允许 Uni
 | Blackboard 规划 | `/work-items/{id}/tasks`、`/relations`；Task 下的 `/decomposition`、`/children`、`/skip` |
 | Task 详情与执行 | `/tasks/{id}`、`/context`、`/claims`、`/submissions`、`/failures`、`/reviews/{review_id}/decision` |
 | Artifact | `/work-items/{id}/artifacts`、`/tasks/{id}/artifacts`、`/artifact-uploads`、`/artifacts/{id}/content` |
-| Daemon 观测 | `/daemon-instances`、`/{id}`、`/{id}/reports`、`/{id}/events` |
+| Daemon 观测 | `/daemon-instances`、`/{id}`、`/{id}/reports`、`/{id}/events`、`/{id}/dispatches`、`/{id}/health` |
 
 表中路径都相对 `/api/v1`。精确 HTTP 方法与 Schema 见 OpenAPI。
 
@@ -197,9 +197,18 @@ Agent Task Claim 和 Coordination Claim 使用 lease，Human Claim 不使用。A
 
 `kairos-daemon` 每次启动生成新实例 ID，使用 Agent Identity Token 注册，并约每 15 秒上报快照与关键事件。遥测失败不影响调度、Claim、heartbeat 或业务结果。
 
-Core 根据接收时间计算连接状态：45 秒内为 `reporting`，超时为 `stale`，只有明确退出报告才是 `stopped`。失联不等于 Claim 已结束。事件保留 30 天，已停止上报的实例保留 90 天。
+Core 根据接收时间计算连接状态：45 秒内为 `reporting`，超时为 `stale`，只有明确退出报告才是 `stopped`。失联不等于 Claim 已结束。事件和调度历史按 Core 接收时间查询最近 30 天，包含起始时刻，后台清理延迟不影响查询范围。已停止上报的实例保留 90 天。
 
 上报只允许实例所属 Agent，读取只允许 Human。快照和事件是运行观测，WorkItem、Task 和 Claim 记录才是业务权威。完整契约见[可观测性设计](daemon-observability-design.zh-CN.md)。
+
+控制台 `/daemons` 通过以下 Human 只读接口展示运行情况。它们不增加 MCP 工具。
+
+- `GET /daemon-instances?sort=attention` 将最近上报且暂停接单或近 24 小时有异常的实例前置，再列出上报中断、其余最近上报和已停止实例。默认按最近上报排序。列表按实例统计 24 小时内结束的调度和运行异常。列表和详情的 `active_titles` 按 Dispatch ID 关联当前标题，引用缺失或 Task 不属于该 WorkItem 时对应标题为 `null`。
+- `GET /daemon-instances/{id}/dispatches` 按 Core 接收时间、实例 ID、事件序号倒序分页。每次调度取该实例和 Dispatch ID 下保留的最早序号 `dispatch_ended`，无 ID 的结束事件逐条展示。没收到结束事件时只保留已有快照和原始事件。用来源实例的 `/events?dispatch_id=...` 展开，按序号倒序分页。开始时间可用结束事件的发生时间减去耗时估算。
+- `GET /daemon-instances/{id}/health?window=24h|7d` 在服务端接收时间的滚动窗口内统计。两个端点均计入，内部边界归入后一段。趋势依次返回 24 个一小时段或 7 个连续的 24 小时段。连续异常从窗口内最新一次已结束调度向前计数，到首个非异常为止。最近确认时间也限定在该窗口。重试按尝试超过一次的调度计，暂停与隔离按事件计。
+- 历史和健康默认 `scope=instance`。选 `scope=agent` 时涵盖同一 Agent ID 所有保留实例，包括重启前和同时运行的进程。实时负载仍属于当前实例。Core 保留每个实例历次更新快照中的最大 `dropped_events` 值，旧 revision 不更新计数。只要范围内有实例的计数大于零，`has_gaps` 就为真，具体缺失时间未知。无丢弃报告也不保证完整。顺序只表示接收顺序，不推断跨实例因果。
+
+执行丢失一律记为 `incident`。其余情况下，无 Claim 时的 Core 拒绝记为 `declined`，主动停止且结果未确认时记为 `stopped`，其他停止原因记为 `incident`。异常按原因汇总，执行丢失且没有具体故障原因时使用 `lost`。剩余记录中，主动拒接记为 `declined`，已确认写入的结果记为 `applied`，即使在确认过程中收到了退出请求。业务失败、请求重试和人工介入也可以是已确认的结果。其他情况为 `unconfirmed`。这些信号不改变业务状态。
 
 ## MCP 工具
 

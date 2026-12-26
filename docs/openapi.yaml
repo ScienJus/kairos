@@ -365,6 +365,10 @@ paths:
       parameters:
         - $ref: '#/components/parameters/PageLimitQuery'
         - $ref: '#/components/parameters/PageCursorQuery'
+        - name: sort
+          in: query
+          description: Attention prioritizes reporting instances with paused admission or incidents in the last 24 hours, then stale, remaining reporting and stopped instances. Within each group, newest report first, then ID ascending.
+          schema: { type: string, enum: [recent, attention], default: recent }
         - name: agent_id
           in: query
           schema: { type: string }
@@ -404,7 +408,7 @@ paths:
       operationId: getDaemonInstance
       summary: Get a Daemon instance (Human only)
       responses:
-        '200': { description: Instance snapshot, content: { application/json: { schema: { $ref: '#/components/schemas/DaemonInstanceResponse' } } } }
+        '200': { description: Instance snapshot, content: { application/json: { schema: { $ref: '#/components/schemas/DaemonInstanceViewResponse' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -444,11 +448,68 @@ paths:
     get:
       operationId: listDaemonEvents
       summary: List Daemon events (Human only)
+      description: Includes events received by Core in the last 30 days, including the cutoff.
       parameters:
         - $ref: '#/components/parameters/PageLimitQuery'
         - $ref: '#/components/parameters/PageCursorQuery'
+        - name: dispatch_id
+          in: query
+          description: Exact nonblank Dispatch reference within this instance.
+          schema: { type: string, minLength: 1 }
       responses:
         '200': { description: Events in descending sequence, content: { application/json: { schema: { $ref: '#/components/schemas/DaemonEventListResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/daemon-instances/{instance_id}/dispatches:
+    parameters:
+      - name: instance_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - $ref: '#/components/parameters/TrustedActorKindHeader'
+      - $ref: '#/components/parameters/TrustedActorRoleHeader'
+    get:
+      operationId: listDaemonDispatches
+      description: Each dispatch uses its first terminal sequence among events received by Core in the last 30 days, including the cutoff. Endings without dispatch IDs count individually.
+      summary: List ended dispatches by descending Core receive time then instance ID and sequence descending (Human only)
+      parameters:
+        - name: scope
+          in: query
+          description: Agent includes every retained instance of this exact Agent ID, including concurrent processes.
+          schema: { type: string, enum: [instance, agent], default: instance }
+        - $ref: '#/components/parameters/PageLimitQuery'
+        - $ref: '#/components/parameters/PageCursorQuery'
+      responses:
+        '200': { description: List ended dispatches by descending Core receive time then instance ID and sequence descending, content: { application/json: { schema: { $ref: '#/components/schemas/DaemonRunPage' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/daemon-instances/{instance_id}/health:
+    parameters:
+      - name: instance_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - $ref: '#/components/parameters/TrustedActorKindHeader'
+      - $ref: '#/components/parameters/TrustedActorRoleHeader'
+    get:
+      operationId: getDaemonHealth
+      summary: Read rolling execution statistics by Core receive time (Human only)
+      parameters:
+        - name: scope
+          in: query
+          description: Agent includes every retained instance of this exact Agent ID, including concurrent processes.
+          schema: { type: string, enum: [instance, agent], default: instance }
+        - name: window
+          in: query
+          schema: { type: string, enum: [24h, 7d], default: 24h }
+      responses:
+        '200': { description: Read rolling execution statistics by Core receive time, content: { application/json: { schema: { $ref: '#/components/schemas/DaemonHealthResponse' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -1385,11 +1446,10 @@ components:
         active_count: { type: integer, minimum: 0 }
         active_dispatches: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/DaemonDispatch' } }
         omitted_active_count: { type: integer, minimum: 0 }
-        dropped_events: { type: integer, minimum: 0 }
+        dropped_events: { type: integer, minimum: 0, description: Cumulative count of dropped events since this instance started. }
         events: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/DaemonEvent' } }
-    DaemonInstance:
+    DaemonInstanceBase:
       type: object
-      additionalProperties: false
       required: [id, name, agent_id, process_started_at, registered_at, last_report_at, stopped_at, daemon_version, adapter, slots, tags, last_revision, lifecycle, health, active_count, active_dispatches, omitted_active_count, dropped_events, connectivity, as_of]
       properties:
         id: { type: string, format: uuid }
@@ -1409,9 +1469,112 @@ components:
         active_count: { type: integer }
         active_dispatches: { type: array, items: { $ref: '#/components/schemas/DaemonDispatch' } }
         omitted_active_count: { type: integer }
-        dropped_events: { type: integer, minimum: 0 }
+        dropped_events: { type: integer, minimum: 0, description: Highest dropped event count among snapshots that advanced the instance revision. }
         connectivity: { type: string, enum: [reporting, stale, stopped] }
         as_of: { $ref: '#/components/schemas/DateTime' }
+    DaemonInstance:
+      allOf:
+        - $ref: '#/components/schemas/DaemonInstanceBase'
+      unevaluatedProperties: false
+    DaemonTitles:
+      type: object
+      required: [work_item_title, task_title]
+      description: Current titles resolved by Core on Human reads. Missing or mismatched references produce null titles.
+      properties:
+        work_item_title: { $ref: '#/components/schemas/NullableString' }
+        task_title: { $ref: '#/components/schemas/NullableString' }
+    DaemonInstanceView:
+      allOf:
+        - $ref: '#/components/schemas/DaemonInstanceBase'
+        - type: object
+          required: [active_titles]
+          properties:
+            active_titles:
+              type: array
+              maxItems: 100
+              items:
+                allOf:
+                  - $ref: '#/components/schemas/DaemonTitles'
+                  - type: object
+                    required: [dispatch_id]
+                    properties:
+                      dispatch_id: { type: string, format: uuid }
+    DaemonInstanceViewResponse:
+      type: object
+      required: [data]
+      properties:
+        data: { $ref: '#/components/schemas/DaemonInstanceView', unevaluatedProperties: false }
+    DaemonOverview:
+      allOf:
+        - $ref: '#/components/schemas/DaemonInstanceView'
+        - type: object
+          required: [dispatches_24h, incidents_24h]
+          properties:
+            dispatches_24h: { type: integer, minimum: 0 }
+            incidents_24h: { type: integer, minimum: 0 }
+      unevaluatedProperties: false
+    DaemonRunPage:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/DaemonTitles'
+              - type: object
+                required: [instance_id, end, result]
+                properties:
+                  instance_id: { type: string, format: uuid }
+                  end:
+                    allOf:
+                      - $ref: '#/components/schemas/DaemonEventResponse'
+                      - properties: { kind: { const: dispatch_ended } }
+                  result:
+                    type: string
+                    enum: [incident, applied, stopped, declined, unconfirmed]
+                    description: Execution signal independent of business success. Shutdown does not override a confirmed outcome. See the API reference for classification.
+        next_cursor: { $ref: '#/components/schemas/NullableCursor' }
+    DaemonHealthResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [as_of, dispatches, incidents, applied, retried, pauses, quarantined, consecutive_incidents, last_applied_at, has_gaps, reasons, buckets]
+          properties:
+            as_of: { $ref: '#/components/schemas/DateTime' }
+            dispatches: { type: integer, minimum: 0 }
+            incidents: { type: integer, minimum: 0 }
+            applied: { type: integer, minimum: 0 }
+            retried: { type: integer, minimum: 0, description: Ended dispatches with more than one attempt. }
+            pauses: { type: integer, minimum: 0 }
+            quarantined: { type: integer, minimum: 0 }
+            consecutive_incidents: { type: integer, minimum: 0, description: Current incident streak among observed endings inside the window. }
+            last_applied_at: { $ref: '#/components/schemas/NullableDateTime', description: Latest applied ending received within the window. }
+            has_gaps: { type: boolean, description: At least one instance in scope has a nonzero cumulative dropped event count. }
+            reasons:
+              type: array
+              description: Incident counts ordered by descending count then reason.
+              items:
+                type: object
+                required: [reason, count]
+                properties:
+                  reason: { type: string, enum: [lease_lost, authority_lost, runtime_failure, protocol_error, core_rejected, lost] }
+                  count: { type: integer, minimum: 1 }
+            buckets:
+              type: array
+              description: Oldest first. Exactly 24 hourly buckets for 24h or seven consecutive 24-hour buckets for 7d, ending at as_of. Empty buckets contain zero counts.
+              oneOf:
+                - { minItems: 24, maxItems: 24 }
+                - { minItems: 7, maxItems: 7 }
+              items:
+                type: object
+                required: [start, dispatches, incidents]
+                properties:
+                  start: { $ref: '#/components/schemas/DateTime' }
+                  dispatches: { type: integer, minimum: 0 }
+                  incidents: { type: integer, minimum: 0 }
     DaemonInstanceResponse:
       type: object
       required: [data]
@@ -1420,7 +1583,7 @@ components:
       type: object
       required: [data, next_cursor, as_of]
       properties:
-        data: { type: array, items: { $ref: '#/components/schemas/DaemonInstance' } }
+        data: { type: array, items: { $ref: '#/components/schemas/DaemonOverview' } }
         next_cursor: { $ref: '#/components/schemas/NullableCursor' }
         as_of: { $ref: '#/components/schemas/DateTime' }
     DaemonEventListResponse:

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -79,7 +80,7 @@ func (h *Handler) getDaemonInstance(writer http.ResponseWriter, request *http.Re
 	if _, ok := h.daemonActor(writer, request, domain.ActorHuman); !ok {
 		return
 	}
-	value, err := h.daemonObs.Get(request.Context(), request.PathValue("instance_id"))
+	value, err := h.daemonObs.Inspect(request.Context(), request.PathValue("instance_id"))
 	if err != nil {
 		writeDaemonError(writer, err)
 		return
@@ -92,8 +93,15 @@ func (h *Handler) listDaemonInstances(writer http.ResponseWriter, request *http.
 	if _, ok := h.daemonActor(writer, request, domain.ActorHuman); !ok {
 		return
 	}
-	page, err := parsePageRequest(request, "daemon_instances", func(value daemonobs.InstanceCursor) bool {
-		return !value.LastReportAt.IsZero() && value.ID != ""
+	query := request.URL.Query()
+	sort := query.Get("sort")
+	if sort != "" && sort != "recent" && sort != "attention" {
+		writeError(writer, fmt.Errorf("%w: invalid sort", application.ErrInvalidCommand))
+		return
+	}
+	kind := fmt.Sprintf("daemon_instances:%x", sha256.Sum256([]byte(query.Get("agent_id")+"\x00"+query.Get("include_history")+"\x00"+sort)))
+	page, err := parsePageRequest(request, kind, func(value daemonobs.InstanceCursor) bool {
+		return !value.LastReportAt.IsZero() && value.ID != "" && value.Priority >= 0 && value.Priority <= 3
 	})
 	if err != nil {
 		writeError(writer, err)
@@ -109,7 +117,7 @@ func (h *Handler) listDaemonInstances(writer http.ResponseWriter, request *http.
 	}
 	values, err := h.daemonObs.List(request.Context(), daemonobs.ListFilter{
 		AgentID: strings.TrimSpace(request.URL.Query().Get("agent_id")), IncludeHistory: includeHistory,
-		Limit: page.Limit, Before: page.After,
+		Limit: page.Limit, Before: page.After, Attention: sort == "attention",
 	})
 	if err != nil {
 		writeDaemonError(writer, err)
@@ -118,27 +126,37 @@ func (h *Handler) listDaemonInstances(writer http.ResponseWriter, request *http.
 	var next *string
 	if len(values) > page.Limit {
 		values = values[:page.Limit]
-		cursor := daemonobs.InstanceCursor{LastReportAt: values[len(values)-1].LastReportAt, ID: values[len(values)-1].ID}
-		encoded, err := encodeCursor("daemon_instances", cursor)
+		cursor := daemonobs.InstanceCursor{Priority: values[len(values)-1].Priority, LastReportAt: values[len(values)-1].LastReportAt, ID: values[len(values)-1].ID}
+		encoded, err := encodeCursor(kind, cursor)
 		if err != nil {
 			writeError(writer, err)
 			return
 		}
 		next = &encoded
 	}
+	asOf := time.Now().UTC().Truncate(time.Microsecond)
+	if len(values) > 0 {
+		asOf = values[0].AsOf
+	}
 	writer.Header().Set("Cache-Control", "no-store")
 	writeJSON(writer, http.StatusOK, struct {
-		Data       []daemonobs.Instance `json:"data"`
+		Data       []daemonobs.Overview `json:"data"`
 		NextCursor *string              `json:"next_cursor"`
 		AsOf       time.Time            `json:"as_of"`
-	}{Data: values, NextCursor: next, AsOf: time.Now().UTC().Truncate(time.Microsecond)})
+	}{Data: values, NextCursor: next, AsOf: asOf})
 }
 
 func (h *Handler) listDaemonEvents(writer http.ResponseWriter, request *http.Request) {
 	if _, ok := h.daemonActor(writer, request, domain.ActorHuman); !ok {
 		return
 	}
-	page, err := parsePageRequest(request, "daemon_events", func(value int64) bool { return value > 0 })
+	dispatchID := request.URL.Query().Get("dispatch_id")
+	if request.URL.Query().Has("dispatch_id") && strings.TrimSpace(dispatchID) == "" {
+		writeError(writer, fmt.Errorf("%w: dispatch_id must not be blank", application.ErrInvalidCommand))
+		return
+	}
+	kind := fmt.Sprintf("daemon_events:%s:%x", request.PathValue("instance_id"), sha256.Sum256([]byte(dispatchID)))
+	page, err := parsePageRequest(request, kind, func(value int64) bool { return value > 0 })
 	if err != nil {
 		writeError(writer, err)
 		return
@@ -147,7 +165,7 @@ func (h *Handler) listDaemonEvents(writer http.ResponseWriter, request *http.Req
 	if page.After != nil {
 		before = *page.After
 	}
-	values, err := h.daemonObs.Events(request.Context(), request.PathValue("instance_id"), page.Limit, before)
+	values, err := h.daemonObs.DispatchEvents(request.Context(), request.PathValue("instance_id"), page.Limit, before, dispatchID)
 	if err != nil {
 		writeDaemonError(writer, err)
 		return
@@ -155,7 +173,7 @@ func (h *Handler) listDaemonEvents(writer http.ResponseWriter, request *http.Req
 	var next *string
 	if len(values) > page.Limit {
 		values = values[:page.Limit]
-		encoded, err := encodeCursor("daemon_events", values[len(values)-1].Sequence)
+		encoded, err := encodeCursor(kind, values[len(values)-1].Sequence)
 		if err != nil {
 			writeError(writer, err)
 			return
@@ -183,4 +201,60 @@ func writeDaemonError(writer http.ResponseWriter, err error) {
 		message = "internal server error"
 	}
 	writeJSON(writer, status, errorResponse{Error: apiError{Code: code, Message: message}})
+}
+
+func daemonScope(request *http.Request) string {
+	if !request.URL.Query().Has("scope") {
+		return "instance"
+	}
+	return request.URL.Query().Get("scope")
+}
+
+func (h *Handler) getDaemonHealth(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.daemonActor(w, r, domain.ActorHuman); !ok {
+		return
+	}
+	window := r.URL.Query().Get("window")
+	if !r.URL.Query().Has("window") {
+		window = "24h"
+	}
+	value, err := h.daemonObs.Health(r.Context(), r.PathValue("instance_id"), daemonScope(r), window)
+	if err != nil {
+		writeDaemonError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, dataResponse{Data: value})
+}
+
+func (h *Handler) listDaemonRuns(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.daemonActor(w, r, domain.ActorHuman); !ok {
+		return
+	}
+	id, scope := r.PathValue("instance_id"), daemonScope(r)
+	kind := "daemon_dispatches:" + id + ":" + scope
+	page, err := parsePageRequest(r, kind, func(c daemonobs.RunCursor) bool {
+		return !c.ReceivedAt.IsZero() && c.InstanceID != "" && c.Sequence > 0
+	})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	values, err := h.daemonObs.Runs(r.Context(), id, scope, page.Limit, page.After)
+	if err != nil {
+		writeDaemonError(w, err)
+		return
+	}
+	var next *string
+	if len(values) > page.Limit {
+		values = values[:page.Limit]
+		encoded, err := encodeCursor(kind, values[len(values)-1].Cursor())
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		next = &encoded
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, pageResponse{Data: values, NextCursor: next})
 }

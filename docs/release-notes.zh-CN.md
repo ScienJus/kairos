@@ -4,6 +4,12 @@
 
 ## 未发布
 
+### Daemon 运行监控
+
+新增实例总览、执行历史、运行健康和按 Agent 汇总的趋势。参见 [API 参考](api-reference.zh-CN.md#daemon-平台观测)。旧版 Daemon 可继续使用原上报协议。升级后从第一页重新加载实例和事件列表，旧游标已失效。
+
+从 `v0.1.0-alpha.1` 升级时先停掉使用同一数据库的所有 Core，备份数据库和托管产物。先启动一个新版 Core，等待自动迁移 `009_daemon_monitor` 完成。SQLite 和 PostgreSQL 都会为已有事件回填调度 ID 和结果分类并建立索引，耗时取决于保留事件量。确认 `/healthz` 正常且历史实例可查看后再启动其余新版 Core。避免混用旧 Core 写入。回退时停服并恢复升级前备份及旧二进制，此后写入的数据需另行保留。
+
 ### 首次使用接入
 
 空的创建工作弹层现在说明协作方案前置条件，并提供 Workflow 编辑器或 Blackboard 资料架入口。[安装指南](installation.zh-CN.md#接入-agent)补充独立安装 Skill 与 MCP 配置步骤。新包包含 quickstart、Skill、本地 Codex 配置及配套文档，可用 `sh examples/quickstart/run.sh` 免编译运行；脚本会打印包含实际端口的 MCP URL。已有 `v0.1.0-alpha.1` 附件保持原样，无需 API 或数据库迁移。

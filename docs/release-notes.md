@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+### Daemon monitoring
+
+The [observation API](api-reference.md#daemon-platform-observation) adds a fleet overview, dispatch history and execution health across restarts. Existing Daemons can report unchanged. Restart list and event pagination after upgrading because earlier cursors expire.
+
+To upgrade from `v0.1.0-alpha.1`, stop all Core processes sharing the database and back up the database and managed artifacts. Start one new Core first. Automatic migration `009_daemon_monitor` backfills dispatch references and result classifications and adds indexes for SQLite and PostgreSQL. Allow time for all retained events. Check `/healthz` and historical instances before starting the remaining upgraded processes. Avoid older Core writers. To roll back, stop Core, preserve any subsequent writes separately and restore the pre-upgrade backup and binaries.
+
 ### First-use setup
 
 An empty Create work dialog now explains the collaboration-plan prerequisite and links to Workflow creation or the Blackboard library. The [installation guide](installation.md#connect-your-agent) includes standalone Skill and MCP setup. New packages bundle quickstart, Skill, local Codex configuration and documentation; run `sh examples/quickstart/run.sh` without a build toolchain. The script prints the actual MCP URL, including an alternate port. Existing `v0.1.0-alpha.1` assets are unchanged. No API or schema migration is required.

@@ -26,6 +26,9 @@ func TestDaemonReportRevisionAndConnectivity(t *testing.T) {
 	}
 	corrupted := registered
 	corrupted.AgentID = "agent-b"
+	corrupted.ID = "wrong"
+	corrupted.LastReportAt = now.Add(-time.Hour)
+	corrupted.Health = "paused"
 	corrupted.LastRevision = 99
 	corrupted.Lifecycle = "stopped"
 	payload, err := json.Marshal(corrupted)
@@ -34,6 +37,15 @@ func TestDaemonReportRevisionAndConnectivity(t *testing.T) {
 	}
 	if _, err := repo.db.ExecContext(ctx, "UPDATE daemon_instances SET payload = ? WHERE id = ?", string(payload), id); err != nil {
 		t.Fatal(err)
+	}
+	inspected, err := service.Inspect(ctx, id)
+	if err != nil || inspected.AgentID != "agent-a" || inspected.ID != id || inspected.Connectivity != "reporting" || inspected.Health != "unknown" {
+		t.Fatalf("monitor must use the stored identity and connectivity columns: %+v %v", inspected, err)
+	}
+	overview, err := service.List(ctx, daemonobs.ListFilter{Limit: 1, Attention: true})
+	if err != nil || len(overview) != 1 || overview[0].ID != id || overview[0].LastRevision != 0 ||
+		overview[0].Connectivity != "reporting" || overview[0].Health != "unknown" || overview[0].Priority != 2 {
+		t.Fatalf("overview must agree with the columns used for ordering: %+v %v", overview, err)
 	}
 	replayed, created, err := service.Register(ctx, "agent-a", registration)
 	if err != nil || created || replayed.AgentID != "agent-a" || replayed.LastRevision != 0 || replayed.Lifecycle != "running" {
@@ -79,6 +91,11 @@ func TestDaemonReportRevisionAndConnectivity(t *testing.T) {
 	now = now.Add(31 * 24 * time.Hour)
 	if err := repo.PruneDaemonObservations(ctx, now); err != nil {
 		t.Fatal(err)
+	}
+	// Reads also filter by time, so check the actual deletion independently.
+	var retained int
+	if err := repo.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM daemon_events WHERE instance_id=?", id).Scan(&retained); err != nil || retained != 0 {
+		t.Fatalf("prune retained %d events: %v", retained, err)
 	}
 	events, err := service.Events(ctx, id, 50, 0)
 	if err != nil || len(events) != 0 {
