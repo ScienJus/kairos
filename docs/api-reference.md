@@ -119,7 +119,7 @@ Installations created by older unreleased builds may contain `.` or `..` IDs tha
 | Blackboard planning | `/work-items/{id}/tasks`, `/relations`; Task `/decomposition`, `/children`, `/skip` |
 | Task detail and execution | `/tasks/{id}`, `/context`, `/claims`, `/submissions`, `/failures`, `/reviews/{review_id}/decision` |
 | Artifact | `/work-items/{id}/artifacts`, `/tasks/{id}/artifacts`, `/artifact-uploads`, `/artifacts/{id}/content` |
-| Daemon observation | `/daemon-instances`, `/{id}`, `/{id}/reports`, `/{id}/events` |
+| Daemon observation | `/daemon-instances`, `/{id}`, `/{id}/reports`, `/{id}/events`, `/{id}/dispatches`, `/{id}/health` |
 
 Paths are relative to `/api/v1`. See OpenAPI for exact methods and schemas.
 
@@ -197,9 +197,18 @@ Agent Task and Coordination Claims use leases; Human Claims do not. An Agent may
 
 Each `kairos-daemon` start creates a new instance ID, registers with its Agent Identity Token, and reports snapshots and meaningful events about every 15 seconds. Telemetry failure never changes scheduling, Claims, heartbeats, or business outcomes.
 
-Core computes connectivity from receipt time: `reporting` within 45 seconds, `stale` afterwards, and `stopped` only after an explicit report. Lost contact does not mean a Claim ended. Events are retained for 30 days and inactive instances for 90 days.
+Core computes connectivity from receipt time: `reporting` within 45 seconds, `stale` afterwards, and `stopped` only after an explicit report. Lost contact does not mean a Claim ended. Event and dispatch queries cover the last 30 days by Core receive time, including the cutoff even if cleanup has yet to run. Inactive instances are retained for 90 days.
 
 Only the owning Agent reports; only Humans read. Snapshots and events are operational observations, while WorkItem, Task, and Claim records remain authoritative. See the [observability design (Chinese)](daemon-observability-design.zh-CN.md) for the full contract.
+
+The console at `/daemons` uses these Human-only reads. The MCP tool set is unchanged.
+
+- `GET /daemon-instances?sort=attention` puts reporting processes with paused admission or a recent incident first, followed by stale, other reporting and stopped processes. The default sort remains most recent report first. Each row counts dispatch endings and incidents over 24 hours. List and detail responses join `active_titles` by dispatch ID. Unresolved references and Tasks outside the referenced WorkItem have null titles.
+- `GET /daemon-instances/{id}/dispatches` paginates by Core receive time, instance ID and sequence, all descending. The first retained `dispatch_ended` by sequence for each instance and dispatch ID represents the run. Endings without IDs stand alone. Missing endings remain visible only through available snapshots and events. Expand a run with the originating instance's `/events?dispatch_id=...` in descending sequence order. Subtract reported duration from occurrence time to estimate the start.
+- `GET /daemon-instances/{id}/health?window=24h|7d` uses a rolling interval ending at Core observation time. Both endpoints are included. Interior boundaries belong to the next bucket. Trends contain 24 hourly or seven 24-hour buckets, oldest first. The incident streak starts at the newest ending and stops at the first non-incident within the interval. The latest confirmed result is also window-local. Retries count endings with multiple attempts. Pauses and quarantines count events.
+- History and health default to `scope=instance`. Use `scope=agent` for all retained processes of the exact Agent ID across restarts and concurrent instances. Live workload stays instance-specific. Core keeps the highest `dropped_events` count from snapshots that advanced the revision of each instance. A nonzero count in scope sets `has_gaps` even if the timing is unknown. Delivery is best effort. Receive order cannot establish causality across instances.
+
+A lost execution is always an `incident`. Otherwise, Core rejection without a Claim is `declined`, and a requested stop is `stopped` only if the outcome is unconfirmed. Other stop reasons are incidents. Incidents are grouped by reason, using `lost` for loss without a specific failure reason. For other endings, a candidate decline is `declined` and a confirmed outcome is `applied`, even if a shutdown request arrived during confirmation. This includes business failure, retry requests and requests for human help. Everything else is `unconfirmed`. The signals never change business state.
 
 ## MCP Tools
 

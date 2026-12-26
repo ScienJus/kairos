@@ -1,8 +1,8 @@
 # Agent Daemon 平台可观测性设计
 
-> 状态：MVP 已实现。精确 HTTP Schema 以 [OpenAPI](openapi.yaml) 为准。
+> 状态：实例总览、执行历史和健康分析已实现。精确 HTTP Schema 以 [OpenAPI](openapi.yaml) 为准。
 
-本能力用于观察 Daemon 运行，不参与 Task 调度、Claim fencing 或业务终态判定。MVP 包含实例注册、快照和事件上报、Human 读取 API、控制台与保留期清理。
+本能力用于观察 Daemon 运行，不参与 Task 调度、Claim fencing 或业务终态判定。实现包含实例注册、快照和事件上报、Human 读取 API、控制台与保留期清理。
 
 ## 1. 对象模型
 
@@ -55,7 +55,7 @@ Reporter 使用同一 Core URL 和 Agent Identity Token，但拥有独立超时�
 
 - Daemon 约每 15 秒上报，单次超时 3 秒，失败退避最高 60 秒并带 jitter。
 - 单批最多 50 个事件、100 个 Active Dispatch 详情，请求体最多 64 KiB。超限时保留总数并减少详情，不截断 JSON。
-- 只有更大 revision 才覆盖快照并刷新 `last_report_at`；旧 revision 可补交新事件。
+- 只有更大 revision 才覆盖快照并刷新 `last_report_at`；旧 revision 可补交新事件。更新快照时累计丢弃数只增不减。
 - 事件以 `(instance_id, sequence)` 去重，响应丢失后可安全重送。
 - 队列溢出只丢弃最早的遥测事件并增加 `dropped_events`，不影响业务操作。
 
@@ -83,11 +83,13 @@ Reporter 使用同一 Core URL 和 Agent Identity Token，但拥有独立超时�
 | `POST /api/v1/daemon-instances/{id}/reports` | 事务写入快照与事件 |
 | `GET /api/v1/daemon-instances` | Human 分页查看实例摘要 |
 | `GET /api/v1/daemon-instances/{id}` | Human 查看配置与最后快照 |
-| `GET /api/v1/daemon-instances/{id}/events` | Human 按 sequence 倒序查看事件 |
+| `GET /api/v1/daemon-instances/{id}/events` | Human 按 sequence 倒序查看事件，可限定一次调度 |
+| `GET /api/v1/daemon-instances/{id}/dispatches` | Human 查看执行历史 |
+| `GET /api/v1/daemon-instances/{id}/health` | Human 查看健康统计与趋势 |
 
 `daemon_instances` 保存可查询的身份、接收时间和状态列，并将已校验快照作为整体 JSON 保存。`daemon_events` 以 `(instance_id, sequence)` 为主键，保存事件类型、时间和用于导航的对象引用。
 
-事件保留 30 天；实例停止上报 90 天后可连同剩余事件清理。清理是限量、尽力而为的后台工作，不参与 WorkItem/Claim 事务。
+事件按 Core 接收时间保留 30 天。查询时直接排除过期事件，避免延迟清理影响历史和去重统计。实例停止上报 90 天后可连同剩余事件清理。清理是限量、尽力而为的后台工作，不参与 WorkItem/Claim 事务。
 
 ## 7. 授权与隐私
 
@@ -100,12 +102,14 @@ Reporter 使用同一 Core URL 和 Agent Identity Token，但拥有独立超时�
 
 ## 8. 控制台
 
-Daemon 列表区分当前/近期实例和已停止历史。详情页展示：
+总览按需要关注的程度排列实例，区分上报、接单、并发负载和最近异常。未加载完所有分页时，顶部计数标记为当前已加载范围。详情页展示
 
 1. 连接新鲜度、最后上报和调度健康；
 2. Active Dispatch 的候选类型、阶段、Claim 确定性和业务对象链接；
-3. 事件时间线与丢弃事件缺口提示；
+3. 可切换当前进程或同一 Agent 全部实例的执行历史、健康趋势、异常原因和缺口提示。按实例和 Dispatch 展开事件，另保留当前进程原始事件流；
 4. 按需展开的实例 ID、版本、Adapter 和 slots。
+
+迁移 `009_daemon_monitor` 将 `dispatch_id`、`dispatch_result` 存为查询列。服务端按相同逻辑处理旧事件和新上报，读取时批量匹配工作标题。历史、时间窗口和结果分类见 [API 参考](api-reference.zh-CN.md#daemon-平台观测)。升级顺序见 [发布说明](release-notes.zh-CN.md)。
 
 只在 Daemon 页可见时每 15 秒轮询。过期快照明确标记为“上次报告”，请求失败保留最后成功读取时间。界面不提供停止、重启或清空 quarantine 的远程控制。
 
@@ -125,4 +129,4 @@ Daemon 列表区分当前/近期实例和已停止历史。详情页展示：
 
 MVP 不流式上传日志或模型思考过程，不提供秒级进度，不推断机器存活，也不从遥测反向建立 Claim 归属。
 
-尚未实现的增强包括 `outcome_ready` 事件、跨实例聚合图表和可配置遥测参数。如需强保证 Claim 与 Daemon 实例归因，必须在 Claim 模型中增加显式、可查询的实例引用，不得从事件推断。
+尚未实现的增强包括 `outcome_ready` 事件和可配置遥测参数。如需强保证 Claim 与 Daemon 实例归因，必须在 Claim 模型中增加显式、可查询的实例引用，不得从事件推断。

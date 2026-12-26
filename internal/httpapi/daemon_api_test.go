@@ -115,4 +115,58 @@ func TestDaemonObservationHTTPContract(t *testing.T) {
 	if len(events) != 1 || events[0].(map[string]any)["kind"] != "claim_acquired" {
 		t.Fatalf("duplicate sequence replaced persisted event: %v", events)
 	}
+
+	base := "/api/v1/daemon-instances/" + id
+	get := func(path string, want int) map[string]any {
+		return call("GET", base+path, "human", "operator", nil, want)
+	}
+	for _, path := range []string{"/dispatches", "/health"} {
+		call("GET", base+path, "agent", "agent-a", nil, 403)
+		get(path+"?scope=invalid", 400)
+	}
+	get("/health?window=24", 400)
+	get("/dispatches?limit=201", 400)
+	get("/events?dispatch_id=%20", 400)
+	call("GET", "/api/v1/daemon-instances?sort=no", "human", "operator", nil, 400)
+	if active, ok := read["active_titles"].([]any); !ok || len(active) != 0 {
+		t.Fatalf("active_titles=%v", read)
+	}
+	empty := get("/dispatches", 200)
+	if runs, ok := empty["data"].([]any); !ok || len(runs) != 0 || empty["next_cursor"] != nil {
+		t.Fatalf("empty runs=%v", empty)
+	}
+	health := get("/health", 200)["data"].(map[string]any)
+	if len(health["buckets"].([]any)) != 24 || len(health["reasons"].([]any)) != 0 || health["last_applied_at"] != nil {
+		t.Fatalf("empty health=%v", health)
+	}
+	second := "another"
+	report.Revision = 3
+	report.Events = []daemonobs.Event{
+		{Sequence: 2, Kind: "dispatch_ended", DispatchID: &dispatchID, OccurredAt: time.Now(), Details: daemonobs.EventDetails{Reason: "runtime_failure"}},
+		{Sequence: 3, Kind: "dispatch_ended", DispatchID: &second, OccurredAt: time.Now(), Details: daemonobs.EventDetails{Reason: "requested"}},
+	}
+	call("POST", base+"/reports", "agent", "agent-a", report, 204)
+	list = call("GET", "/api/v1/daemon-instances?sort=attention", "human", "operator", nil, 200)
+	first := list["data"].([]any)[0].(map[string]any)
+	if first["as_of"] != list["as_of"] || first["dispatches_24h"] != float64(2) || first["incidents_24h"] != float64(1) {
+		t.Fatalf("overview=%v", list)
+	}
+	page := get("/dispatches?limit=1", 200)
+	run := page["data"].([]any)[0].(map[string]any)
+	if run["result"] != "stopped" || run["work_item_title"] != nil || run["task_title"] != nil {
+		t.Fatalf("run=%v", run)
+	}
+	cursor := page["next_cursor"].(string)
+	get("/dispatches?scope=agent&cursor="+cursor, 400)
+	last := get("/dispatches?cursor="+cursor, 200)
+	if last["next_cursor"] != nil || last["data"].([]any)[0].(map[string]any)["result"] != "incident" {
+		t.Fatalf("last=%v", last)
+	}
+	page = get("/events?dispatch_id=dispatch-a&limit=1", 200)
+	cursor = page["next_cursor"].(string)
+	get("/events?dispatch_id=another&cursor="+cursor, 400)
+	last = get("/events?dispatch_id=dispatch-a&cursor="+cursor, 200)
+	if len(last["data"].([]any)) != 1 || last["next_cursor"] != nil {
+		t.Fatalf("events=%v", last)
+	}
 }

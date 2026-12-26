@@ -28,6 +28,10 @@ The Daemons have separate `writer` and `checker` roles and one slot each. A fail
 
 An installed release package can run `sh examples/review-loop/run.sh` with the same environment and binaries in the archive root.
 
+## Watch the run
+
+Sign in as the Human and open **Daemons** to see what Writer and Checker are doing. Expand an execution to inspect its events and open the related work. Choose all instances of the Agent for history across restarts. A confirmed Checker request for human intervention counts as a delivered result even though the work needs attention.
+
 ## Human intervention and Review
 
 - If Checker reports `human_intervention_required`, the Task is Failed while the Workflow may remain Open. Inspect the reason, use **Continue**, and provide a decision or missing evidence. The replacement retains the original input submission.

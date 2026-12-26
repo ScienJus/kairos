@@ -28,6 +28,10 @@ KAIROS_DAEMON_MODEL=your-model make review-loop-example
 
 解压发布包后可直接执行 `sh examples/review-loop/run.sh`，使用相同环境变量，二进制位于归档根目录。
 
+## 查看执行情况
+
+用 Human 身份打开控制台的 **Daemon**，分别查看 Writer 和 Checker 正在执行的任务。展开执行历史核对一次调度的事件和关联工作。选择同一 Agent 的全部实例查看重启前后的记录。Checker 请求人工介入且结果已写入时，业务仍需处理，运行统计会记录一次确认写入。
+
 ## 人工介入与审核
 
 - Checker 返回 `human_intervention_required` 后，Task Failed，Workflow 可能仍 Open。检查原因，在控制台选择**继续执行**并补充决定或缺失证据；替代实例保留原输入提交。

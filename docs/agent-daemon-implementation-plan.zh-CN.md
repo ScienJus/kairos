@@ -15,7 +15,7 @@ Agent Daemon 是绑定单一 Agent Identity 的长期运行进程。它发现 Wo
 - 共享 slots、Probe、cooldown、budget 和 quarantine；
 - 显式启用的本地 Codex Adapter 与隔离 workspace；
 - Core/Daemon 双二进制、隔离示例、E2E、SBOM 和发布打包；
-- Daemon 实例、Dispatch 快照和关键事件的平台可观测性。
+- Daemon 实例总览、Dispatch 历史与跨实例健康趋势，见[可观测性设计](daemon-observability-design.zh-CN.md)。
 
 MVP 不包含 Dispatch 持久化、跨进程重连、外部 supervisor、全局公平调度、任务优先级或原子批量 Blackboard 规划。
 

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/ScienJus/kairos/internal/application"
+	"github.com/ScienJus/kairos/internal/daemonobs"
 	"github.com/ScienJus/kairos/internal/domain"
 )
 
@@ -269,6 +270,7 @@ func TestDaemonBinaryE2E(t *testing.T) {
 					}
 				}
 				daemon.stop(t)
+				checkReportedDispatches(t, base, operator, agent, scenario)
 				return
 			}
 			id := workIDs[0]
@@ -306,6 +308,7 @@ func TestDaemonBinaryE2E(t *testing.T) {
 					}
 				}
 				daemon.stop(t)
+				checkReportedDispatches(t, base, operator, agent, scenario)
 				return
 			}
 			var harness *os.Process
@@ -385,5 +388,56 @@ func TestDaemonBinaryE2E(t *testing.T) {
 				daemon.stop(t)
 			}
 		})
+	}
+}
+
+// Read the real reporter's final batch through the authenticated Human API.
+// These small fixtures fit in a single flush even if no periodic tick ran.
+func checkReportedDispatches(t *testing.T, base, operator, agent, scenario string) {
+	t.Helper()
+	const root = "/api/v1/daemon-instances"
+	var instances []daemonobs.Overview
+	requestJSON(t, base, operator, "GET", root+"?sort=attention", nil, 200, &instances)
+	if len(instances) != 1 || instances[0].AgentID != "daemon" || instances[0].Connectivity != "stopped" {
+		t.Fatalf("missing stopped daemon in overview: %+v", instances)
+	}
+	instance := instances[0]
+	path := root + "/" + instance.ID
+	var h daemonobs.Health
+	var runs []daemonobs.Run
+	requestJSON(t, base, operator, "GET", path+"/health?scope=agent", nil, 200, &h)
+	requestJSON(t, base, operator, "GET", path+"/dispatches", nil, 200, &runs)
+	for _, resource := range []string{"/health", "/dispatches"} {
+		requestJSON(t, base, agent, "GET", path+resource, nil, 403, nil)
+	}
+	if instance.Dispatches != len(runs) || instance.Incidents != h.Incidents || h.Dispatches != len(runs) || h.HasGaps {
+		t.Fatalf("observations disagree: overview=%d/%d runs=%d health=%+v", instance.Dispatches, instance.Incidents, len(runs), h)
+	}
+	if scenario == "complete" {
+		// Workflow Task plus Blackboard planning, Task, completion and acceptance.
+		if len(runs) != 5 || h.Applied != 5 || h.Incidents != 0 || h.LastApplied == nil {
+			t.Fatalf("completed runs: %+v, health: %+v", runs, h)
+		}
+	} else if len(runs) != 1 || h.Incidents != 1 || h.Consecutive != 1 || h.Quarantined != 1 || len(h.Reasons) != 1 || h.Reasons[0].Reason != "runtime_failure" {
+		t.Fatalf("malformed Harness: %+v, health: %+v", runs, h)
+	}
+	for _, run := range runs {
+		end := run.End
+		if run.InstanceID != instance.ID || run.WorkItemTitle == nil || end.DispatchID == nil || end.Details.DurationMS == nil ||
+			end.Details.Attempts == nil || *end.Details.Attempts != 1 || (end.TaskID != nil) != (run.TaskTitle != nil) {
+			t.Fatalf("incomplete run: %+v", run)
+		}
+		var events []daemonobs.Event
+		requestJSON(t, base, operator, "GET", path+"/events?dispatch_id="+*end.DispatchID, nil, 200, &events)
+		kinds := map[string]int{}
+		for _, event := range events {
+			if event.DispatchID == nil || *event.DispatchID != *end.DispatchID {
+				t.Fatal("event from another dispatch")
+			}
+			kinds[event.Kind]++
+		}
+		if kinds["claim_acquired"] != 1 || kinds["harness_started"] != 1 || kinds["dispatch_ended"] != 1 {
+			t.Fatalf("incomplete dispatch event history: %+v", kinds)
+		}
 	}
 }

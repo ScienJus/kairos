@@ -143,6 +143,8 @@ func (h *Handler) routes() {
 	h.mux.HandleFunc("GET /api/v1/daemon-instances/{instance_id}", h.getDaemonInstance)
 	h.mux.HandleFunc("POST /api/v1/daemon-instances/{instance_id}/reports", h.reportDaemonInstance)
 	h.mux.HandleFunc("GET /api/v1/daemon-instances/{instance_id}/events", h.listDaemonEvents)
+	h.mux.HandleFunc("GET /api/v1/daemon-instances/{instance_id}/dispatches", h.listDaemonRuns)
+	h.mux.HandleFunc("GET /api/v1/daemon-instances/{instance_id}/health", h.getDaemonHealth)
 	if h.identityManagement != nil {
 		h.mux.HandleFunc("GET /api/v1/identities", h.listIdentities)
 		h.mux.HandleFunc("POST /api/v1/identities", h.createIdentity)
