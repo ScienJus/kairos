@@ -131,7 +131,7 @@ func (a *Claude) prepare(cmd *exec.Cmd, request daemon.StartRequest, schema []by
 		cmd.Env = append(cmd.Env, "ANTHROPIC_BASE_URL="+a.options.BaseURL)
 	}
 	prompt := executionPrompt(request, "the supplied StructuredOutput schema")
-	prompt += "Use the kairos MCP tools for context and any artifact uploads. No shell, external downloads or managed artifact content downloads are available. If required data is inaccessible, report runtime_failure. Finish with StructuredOutput.\n"
+	prompt += "Use the kairos MCP tools for context, read_artifact for submitted managed files and upload_artifact for delivery. Follow next_offset until null when reading a whole file. No shell or external downloads are available. If required data is inaccessible, report runtime_failure. Finish with StructuredOutput.\n"
 	cmd.Stdin = strings.NewReader(prompt)
 	output := &limitedBuffer{limit: maxClaudeResponseBytes + 1}
 	cmd.Stdout = output

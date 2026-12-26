@@ -31,12 +31,12 @@ Task Harness 使用 `input_artifacts` 读取本次 Workflow 直接输入，使�
 
 ## 让两种 CLI 协作
 
-在同一个 Core 中为两个 Agent 配置不同的 Role。让 `writer` 使用 Claude Code 调用 MCP 上传 Artifact，让 `checker` 使用 Codex 下载并验证直接输入。两个 Daemon 分别使用各自的 Identity Token 和私有工作目录，按 [CLI 适配器指南](../../internal/daemon/cliadapter/README.md) 启动。上面的 `run.sh` 仍是单个 Codex Daemon 示例。
+在同一个 Core 中为两个 Agent 配置不同的 Role。让 `writer` 使用 Claude Code 调用 MCP 上传 Artifact，让 `checker` 使用 Codex 下载并验证直接输入。反向交接时，Claude Code 从 `get_task_context` 的 `input_artifacts` 取得 ID，调用 `read_artifact` 读取 Codex 提交的文件。两个 Daemon 分别使用各自的 Identity Token 和私有工作目录，按 [CLI 适配器指南](../../internal/daemon/cliadapter/README.md) 启动。上面的 `run.sh` 仍是单个 Codex Daemon 示例。
 
 以下测试用两个模拟 CLI、独立身份和真实 SQLite、HTTP、MCP 检查交接，不消耗模型额度。
 
 ```sh
-go test ./internal/daemon/cliadapter -run '^TestProcessAdapterWithCoreHTTPMCPAndArtifacts$/^claude-transition$' -count=1
+go test ./internal/daemon/cliadapter -run '^TestProcessAdapterWithCoreHTTPMCPAndArtifacts$/^(claude-transition|codex-to-claude)$' -count=1
 ```
 
 ## 不调用模型的验证

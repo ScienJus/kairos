@@ -20,7 +20,7 @@ Set `KAIROS_POSTGRES_DSN` to use PostgreSQL; it takes precedence over `KAIROS_SQ
 | --- | --- | --- |
 | `KAIROS_AGENT_CLAIM_LEASE` | `5m` | Default Agent Claim lease |
 | `KAIROS_ARTIFACT_DIR` | `artifacts` | Managed Artifact root |
-| `KAIROS_ARTIFACT_MAX_UPLOAD_BYTES` | `16777216` | HTTP/MCP content limit |
+| `KAIROS_ARTIFACT_MAX_UPLOAD_BYTES` | `16777216` | HTTP/MCP upload limit |
 | `KAIROS_ARTIFACT_GC_RETENTION` | `24h` | Retention for unsubmitted Artifacts and idempotency records |
 | `KAIROS_ARTIFACT_GC_INTERVAL` | `15m` | Artifact GC interval |
 | `KAIROS_HTTP_READ_TIMEOUT` | `60s` | Total request-read time |
@@ -219,12 +219,16 @@ MCP and HTTP share identity resolution and application authorization. Identity c
 
 | Category | Tools |
 | --- | --- |
-| Discovery and context | `find_work`, `get_task_context`, `get_work_item_context` |
+| Discovery and context | `find_work`, `get_task_context`, `get_work_item_context`, `read_artifact` |
 | Task Claim and delivery | `claim_task`, `heartbeat_claim`, `create_artifact`, `upload_artifact`, `release_claim`, `submit_task`, `fail_task` |
 | Coordination Claim | `claim_work_candidate`, `heartbeat_coordination_claim`, `release_coordination_claim` |
 | Blackboard planning and closure | `create_blackboard_task`, `add_blackboard_relation`, `decompose_blackboard_task`, `add_blackboard_child_task`, `skip_blackboard_task`, `submit_blackboard_completion`, `accept_blackboard_completion` |
 
 Resource-creating tools require `operation_id`: `claim_task`, `claim_work_candidate`, `create_artifact`, `upload_artifact`, `create_blackboard_task`, `decompose_blackboard_task`, and `add_blackboard_child_task`. Same retries return the original resource; changed parameters require a new ID.
+
+`read_artifact` takes an `artifact_id` from context and an optional zero-based byte `offset` (default 0). Each call returns up to 8 KiB of source bytes in `content`. Check `encoding` on each chunk. Valid UTF-8 without NUL uses `utf-8`, other chunks use standard `base64`. Decode each chunk separately. Pass `next_offset` as the next `offset` until it is `null`. An empty file returns empty text. Negative offsets and nonzero offsets at or beyond EOF are errors.
+
+Each call uses the HTTP download authorization rules. Task and Coordination Executor Tokens can read submitted managed files in their bound WorkItem during an active Claim. Only the ordinary identity owning an active Claim can read its staged files. Kairos never fetches external URIs.
 
 `upload_artifact` accepts standard Base64 without a data-URI prefix and is intended for small files. Register a durable external URI with `create_artifact` for large content.
 

@@ -38,12 +38,12 @@ Task Harnesses read exact Workflow inputs from `input_artifacts`, Blackboard sha
 
 ## Hand off work between CLIs
 
-Use two Agent identities on the same Core. Assign a Claude Code Daemon the `writer` role to upload an Artifact over MCP. Assign a Codex Daemon the `checker` role to download and verify that direct input. Use separate Identity Tokens and private workspaces as shown in the [CLI adapter guide](../../internal/daemon/cliadapter/README.md). The `run.sh` example above runs a single Codex Daemon.
+Use two Agent identities on the same Core. Assign a Claude Code Daemon the `writer` role to upload an Artifact over MCP. Assign a Codex Daemon the `checker` role to download and verify that direct input. In the reverse direction, Claude Code takes the ID from `get_task_context` → `input_artifacts` and calls `read_artifact` to read the file submitted by Codex. Use separate Identity Tokens and private workspaces as shown in the [CLI adapter guide](../../internal/daemon/cliadapter/README.md). The `run.sh` example above runs a single Codex Daemon.
 
 This test uses two simulated CLIs with separate identities, real SQLite, HTTP and MCP, and no model quota.
 
 ```sh
-go test ./internal/daemon/cliadapter -run '^TestProcessAdapterWithCoreHTTPMCPAndArtifacts$/^claude-transition$' -count=1
+go test ./internal/daemon/cliadapter -run '^TestProcessAdapterWithCoreHTTPMCPAndArtifacts$/^(claude-transition|codex-to-claude)$' -count=1
 ```
 
 ## No-model verification
