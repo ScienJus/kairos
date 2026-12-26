@@ -90,7 +90,7 @@ Implemented:
 - Trusted and Authenticated Modes, Identity Tokens, Admin Human, and Executor Credentials;
 - HTTP, MCP, idempotent resource creation, and managed/external-URI Artifacts;
 - Human console with Identity Token management, Workflow recovery, Blackboard acceptance, and WorkItem cancellation;
-- Agent Daemon continuous scheduling, local Codex Adapter, [Daemon fleet counts, status filters, dispatch history and cross-instance health trends](docs/api-reference.md#daemon-platform-observation), and isolated E2E examples.
+- Agent Daemon continuous scheduling, [local Codex and Claude Code adapters](internal/daemon/cliadapter/README.md), [Daemon fleet counts, status filters, dispatch history and cross-instance health trends](docs/api-reference.md#daemon-platform-observation), and isolated E2E examples.
 
 Current work focuses on more Provider/platform validation, hardened deployment, and broader operational views. See the [Roadmap](ROADMAP.md).
 

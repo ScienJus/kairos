@@ -55,6 +55,8 @@ Claim 结束、WorkItem 终态或 scope 不匹配时，Executor Token 立即失�
 
 ## Adapter 边界
 
+两个 Daemon 可以用不同的 CLI 先后执行同一 Workflow 的任务，各自使用独立的身份和 Claim。任务上下文、提交结果与 Artifact 承载交接所需的数据，双方无需共享 CLI 会话或工作目录。
+
 Adapter 是 Daemon 进程内的最小 Harness 运行时边界：
 
 ```go

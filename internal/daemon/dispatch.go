@@ -440,6 +440,13 @@ func (d *Dispatch) observe(ctx context.Context) error {
 		}
 		d.intent, d.state = &frozen, Finalizing
 	case RuntimeFailed:
+		// A confirmed provider-wide rejection cannot be fixed by repeating
+		// the same request under the same Claim.
+		if observation.SystemFailure && observation.ProviderStatus != 0 {
+			d.runState = RuntimeFailed
+			d.stopLocked(StopRuntimeFailure)
+			return nil
+		}
 		d.runtimeFailedLocked()
 	case RunStopped:
 		d.runState = RunStopped

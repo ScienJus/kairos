@@ -29,6 +29,16 @@ PostgreSQL DSN 会被清空。凭据不会打印或出现在命令参数中。�
 
 Task Harness 使用 `input_artifacts` 读取本次 Workflow 直接输入，使用 `shared_artifacts` 查看 Blackboard 共享证据，使用 `staged_artifacts` 找到当前 Claim 的待提交产物。不要从同名历史文件中按时间猜输入；字段说明见 [API 参考](../../docs/api-reference.zh-CN.md#artifact)。
 
+## 让两种 CLI 协作
+
+在同一个 Core 中为两个 Agent 配置不同的 Role。让 `writer` 使用 Claude Code 调用 MCP 上传 Artifact，让 `checker` 使用 Codex 下载并验证直接输入。两个 Daemon 分别使用各自的 Identity Token 和私有工作目录，按 [CLI 适配器指南](../../internal/daemon/cliadapter/README.md) 启动。上面的 `run.sh` 仍是单个 Codex Daemon 示例。
+
+以下测试用两个模拟 CLI、独立身份和真实 SQLite、HTTP、MCP 检查交接，不消耗模型额度。
+
+```sh
+go test ./internal/daemon/cliadapter -run '^TestProcessAdapterWithCoreHTTPMCPAndArtifacts$/^claude-transition$' -count=1
+```
+
 ## 不调用模型的验证
 
 ```sh
@@ -41,7 +51,7 @@ Daemon 清理期间 Core 仍可用，退出后 Claim 已释放。不调用模型
 显式启用的测试，CI 单独执行。`KAIROS_DAEMON_EXAMPLE_SMOKE=1 sh examples/daemon/run.sh`
 只检查示例初始化，之后退出，不启动 Harness。
 
-运行边界见 [Adapter 指南](../../internal/daemon/codexadapter/README.md) 和
+运行边界见 [Adapter 指南](../../internal/daemon/cliadapter/README.md) 和
 [Scheduler 指南](../../internal/daemon/README.md)。Probe 不验证模型配额；健康恢复不清空
 quarantine，候选代次变化或重启才解除。撤销 Agent Identity Token 不立即撤销 Active
 Executor Token，其有效性由 Claim 生命周期控制。Stop 是尽力请求；Daemon 崩溃后 Core

@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package codexadapter
+package cliadapter
 
 import (
 	"context"
@@ -21,6 +21,10 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv("KAIROS_FAKE_CLAUDE") == "1" {
+		helperClaude()
+		os.Exit(0)
+	}
 	if os.Getenv("KAIROS_FAKE_CLI") == "1" {
 		helperCLI()
 		os.Exit(0)
@@ -150,9 +154,9 @@ func helperCLI() {
 	}
 }
 
-func fixture(t *testing.T, mode string) (*Adapter, daemon.StartRequest) {
+func fixture(t *testing.T, mode string) (*Codex, daemon.StartRequest) {
 	t.Helper()
-	a, err := New(Options{Executable: os.Args[0], Home: t.TempDir(), Model: "test-model"})
+	a, err := NewCodex(CodexOptions{Executable: os.Args[0], Home: t.TempDir(), Model: "test-model"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +165,7 @@ func fixture(t *testing.T, mode string) (*Adapter, daemon.StartRequest) {
 	return a, r
 }
 
-func observeEnd(t *testing.T, a *Adapter, ref daemon.RunRef) daemon.RunObservation {
+func observeEnd(t *testing.T, a daemon.Adapter, ref daemon.RunRef) daemon.RunObservation {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()

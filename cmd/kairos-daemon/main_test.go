@@ -23,6 +23,8 @@ func TestCommandConfiguration(t *testing.T) {
 		{"unknown adapter", []string{"--adapter=real"}, "secret", "unsupported adapter"},
 		{"removed diagnostic name", []string{"--adapter=fake-abandon"}, "secret", "unsupported adapter"},
 		{"unconfigured codex", []string{"--adapter=codex", "--codex-executable=" + os.Args[0]}, "secret", "authentication home and model are required"},
+		{"unconfigured claude", []string{"--adapter=claude", "--claude-executable=" + os.Args[0]}, "secret", "Claude Code model is required"},
+		{"invalid claude gateway", []string{"--adapter=claude", "--claude-model=test", "--claude-executable=" + os.Args[0]}, "secret", "gateway requires HTTPS"},
 		{"invalid slots", []string{"--slots=0"}, "secret", "invalid scheduler"},
 		{"invalid tags", []string{"--tags= backend "}, "secret", "whitespace"},
 		{"positional", []string{"extra"}, "secret", "positional"},

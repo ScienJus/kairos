@@ -55,6 +55,8 @@ The Executor Token fails when the Claim ends, the WorkItem is terminal, or scope
 
 ## The Adapter Boundary
 
+Two Daemons can use different CLIs on successive Tasks. Each uses its own identity and Claim. Task context, submitted results and Artifacts carry work across that boundary without a shared CLI session or workspace.
+
 The Adapter is Daemon's minimal Harness runtime boundary:
 
 ```go

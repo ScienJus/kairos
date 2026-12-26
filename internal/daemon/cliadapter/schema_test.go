@@ -1,4 +1,4 @@
-package codexadapter
+package cliadapter
 
 import (
 	"encoding/json"

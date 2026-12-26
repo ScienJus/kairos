@@ -41,7 +41,7 @@ Sign in as the Human and open **Daemons** to see what Writer and Checker are doi
 
 Use **Preview** beside a managed Artifact in the console to read the draft, checker feedback, or final guide as Markdown; switch to **Source** for exact text.
 
-Workflow choice groups, recovery, credential scope, and staged/input/history semantics are owned by the [API reference](../../docs/api-reference.md). The [Adapter guide](../../internal/daemon/codexadapter/README.md) owns cleanup limits: after a Daemon crash Core reaps its lease but does not kill orphan Harnesses. Confirm termination/cleanup before replacing an uncertain execution.
+Workflow choice groups, recovery, credential scope, and staged/input/history semantics are owned by the [API reference](../../docs/api-reference.md). The [Adapter guide](../../internal/daemon/cliadapter/README.md) owns cleanup limits: after a Daemon crash Core reaps its lease but does not kill orphan Harnesses. Confirm termination/cleanup before replacing an uncertain execution.
 
 ## Reproducible verification without a model
 
