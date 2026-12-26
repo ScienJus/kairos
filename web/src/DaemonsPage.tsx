@@ -1,10 +1,10 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, CirclePause, Layers, RadioTower, RefreshCw, Unplug } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, CirclePause, CircleStop, RadioTower, RefreshCw, Server, TriangleAlert, Unplug } from 'lucide-react'
 import { useState } from 'react'
 import { APIError, api } from './api'
 import { useI18n } from './i18n'
 import type { RouteState } from './route'
-import type { DaemonInstance, DaemonOverview, Identity } from './types'
+import type { DaemonInstance, DaemonOverview, DaemonStatusFilter, DaemonSummary, Identity } from './types'
 import { claimLabel, copy, duration, kindLabel, shortSummary, stateLabel, statusLabel } from './daemonLabels'
 import { DaemonMonitor, EventList } from './DaemonMonitor'
 
@@ -14,9 +14,12 @@ export type DaemonProps = {
 }
 
 export function DaemonsPage({ identity, daemonID, navigate }: DaemonProps & { daemonID: string | null }) {
+  const [status, setStatus] = useState<DaemonStatusFilter>('all')
+  const [includeHistory, setIncludeHistory] = useState(false)
   return daemonID
     ? <Detail key={daemonID} identity={identity} id={daemonID} navigate={navigate} />
-    : <Overview identity={identity} navigate={navigate} />
+    : <Overview identity={identity} navigate={navigate} status={status} onStatus={setStatus}
+        includeHistory={includeHistory} onHistory={setIncludeHistory} />
 }
 
 function Refresh({ onClick }: { onClick: () => void }) {
@@ -24,27 +27,66 @@ function Refresh({ onClick }: { onClick: () => void }) {
   return <button className="daemon-refresh" aria-label={copy[locale].refresh} title={copy[locale].refresh} onClick={onClick}><RefreshCw size={16} /></button>
 }
 
-function Overview({ identity, navigate }: DaemonProps) {
+type FleetSelection = {
+  status: DaemonStatusFilter
+  onStatus: (status: DaemonStatusFilter) => void
+  includeHistory: boolean
+  onHistory: (value: boolean) => void
+}
+
+function FleetFilters({ status, onStatus, summary, includeHistory, onHistory }: FleetSelection & { summary?: DaemonSummary }) {
   const { locale } = useI18n()
   const t = copy[locale]
-  const [includeHistory, setIncludeHistory] = useState(false)
+  const filters = [
+    ['all', t.all, Server, summary?.total],
+    ['reporting', t.contact, RadioTower, summary?.reporting],
+    ['paused', t.held, CirclePause, summary?.paused],
+    ['stale', t.interrupted, Unplug, summary?.stale],
+    ['incidents', t.affected, TriangleAlert, summary?.incidents],
+    ['stopped', t.stopped, CircleStop, summary?.stopped],
+  ] as const
+  return <div className="daemon-fleet">
+    <div className="daemon-filters" role="group" aria-label={t.filter}>
+      {filters.map(([key, label, Icon, count]) =>
+        <button type="button" key={key} aria-label={count === undefined ? label : `${label} ${count}`} aria-pressed={status === key} onClick={() => onStatus(key)}>
+          <span><Icon size={15} aria-hidden="true" />{label}</span>
+          <strong className={count && (key === 'incidents' || key === 'stale' || key === 'paused') ? 'attention' : ''}>{count ?? '—'}</strong>
+        </button>)}
+    </div>
+    <div className="daemon-fleet-meta">
+      <div className="daemon-fleet-capacity">
+        <span>{t.used}</span>
+        <strong>{summary ? `${summary.active_count} / ${summary.slots}` : '—'}</strong>
+        {summary && summary.slots > 0 && <meter aria-label={t.used} min={0} max={summary.slots} value={summary.active_count} />}
+      </div>
+      <label><input type="checkbox" checked={includeHistory} onChange={event => onHistory(event.target.checked)} />{t.older}</label>
+    </div>
+  </div>
+}
+
+function Overview({ identity, navigate, ...filters }: DaemonProps & FleetSelection) {
+  const { status, includeHistory } = filters
+  const { locale } = useI18n()
+  const t = copy[locale]
   const instances = useInfiniteQuery({
-    queryKey: ['daemons', identity.id, includeHistory], queryFn: ({ pageParam }) => api.listDaemons(identity, pageParam, includeHistory),
+    queryKey: ['daemons', identity.id, includeHistory, status],
+    queryFn: ({ pageParam }) => api.listDaemons(identity, pageParam, includeHistory, status),
+    // Status changes preserve the fleet counts while the new rows load.
+    placeholderData: (previous, query) => query?.queryKey[1] === identity.id && query.queryKey[2] === includeHistory ? previous : undefined,
     initialPageParam: undefined as string | undefined, getNextPageParam: page => page.next_cursor ?? undefined,
     refetchInterval: 15000,
   })
+  const pending = instances.isLoading || instances.isPlaceholderData
   // A status change can move a process behind the cursor between requests.
   const byID = new Map<string, DaemonOverview>()
-  for (const page of instances.data?.pages ?? []) {
+  for (const page of pending ? [] : instances.data?.pages ?? []) {
     for (const item of page.data) {
       byID.delete(item.id)
       byID.set(item.id, item)
     }
   }
   const rows = Array.from(byID.values())
-  const live = rows.filter(item => item.connectivity === 'reporting')
-  const paused = live.filter(item => item.health === 'paused' && item.lifecycle === 'running')
-  const stale = rows.filter(item => item.connectivity === 'stale')
+  const summary = instances.data?.pages.at(-1)?.summary
   const groups = [
     { title: t.present, data: rows.filter(item => item.connectivity !== 'stopped') },
     { title: t.past, data: rows.filter(item => item.connectivity === 'stopped') },
@@ -54,18 +96,11 @@ function Overview({ identity, navigate }: DaemonProps) {
       <div><span className="daemon-eyebrow">Daemon</span><h1>{t.title}</h1><p>{t.intro}</p></div>
       <Refresh onClick={() => void instances.refetch()} />
     </header>
+    <FleetFilters {...filters} summary={summary} />
     {instances.isError && <p className="daemon-notice" role="status">{t.unavailable}</p>}
-    {instances.isLoading && <p className="daemon-muted">{t.loading}</p>}
-    {rows.length > 0 && <>
-      <dl className="daemon-stats">
-        <div><dt><RadioTower />{t.contact}</dt><dd>{live.length}</dd></div>
-        <div><dt><Layers />{t.used}</dt><dd>{live.reduce((n, row) => n + row.active_count, 0)} <small>/ {live.reduce((n, row) => n + row.slots, 0)}</small></dd></div>
-        <div><dt><CirclePause />{t.held}</dt><dd className={paused.length ? 'attention' : ''}>{paused.length}</dd></div>
-        <div><dt><Unplug />{t.interrupted}</dt><dd className={stale.length ? 'attention' : ''}>{stale.length}</dd></div>
-      </dl>
-      {instances.hasNextPage && <p className="daemon-muted">{t.loaded}</p>}
-    </>}
-    {instances.data && !instances.hasNextPage && !groups[0].data.length && <p className="daemon-quiet-empty">{t.noPresent}</p>}
+    {pending && <p className="daemon-muted">{t.loading}</p>}
+    {!pending && instances.data && !instances.hasNextPage && !groups[0].data.length && (status === 'all' || !rows.length) &&
+      <p className="daemon-quiet-empty">{status === 'all' ? t.noPresent : t.noMatches}</p>}
     {groups.map(group => group.data.length > 0 && <section key={group.title} className="daemon-index-section">
       <h2>{group.title}</h2>
       <div className="daemon-grid daemon-columns" aria-hidden="true">
@@ -74,8 +109,7 @@ function Overview({ identity, navigate }: DaemonProps) {
       {group.data.map(item => <InstanceRow key={item.id} item={item}
         onClick={() => navigate({ workItemID: null, taskID: null, homeView: 'all', daemonID: item.id })} />)}
     </section>)}
-    {instances.hasNextPage && <button className="daemon-more" disabled={instances.isFetchingNextPage} onClick={() => void instances.fetchNextPage()}><ArrowDown size={14} />{t.loadMore}</button>}
-    {instances.data && <button className="daemon-history-toggle" onClick={() => setIncludeHistory(value => !value)}>{includeHistory ? t.recentOnly : t.older}</button>}
+    {!pending && instances.hasNextPage && <button className="daemon-more" disabled={instances.isFetchingNextPage} onClick={() => void instances.fetchNextPage()}><ArrowDown size={14} />{t.loadMore}</button>}
   </section>
 }
 

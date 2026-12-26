@@ -90,7 +90,7 @@ Agent 通过无状态 Streamable HTTP MCP 和 `.agents/skills/kairos-agent` 完�
 - Trusted/Authenticated Mode、Identity Token、Admin Human 和 Executor Credential；
 - HTTP、MCP、幂等资源创建与托管/URI Artifact；
 - Human 控制台及 Identity Token 管理、Workflow 失败恢复、Blackboard 验收和 WorkItem 取消；
-- Agent Daemon 连续调度、本地 Codex Adapter、[Daemon 总览、执行历史和跨实例健康趋势](docs/api-reference.zh-CN.md#daemon-平台观测)与隔离 E2E 示例。
+- Agent Daemon 连续调度、本地 Codex Adapter、[Daemon 全量统计、状态筛选、执行历史和跨实例健康趋势](docs/api-reference.zh-CN.md#daemon-平台观测)与隔离 E2E 示例。
 
 当前仍重点验证更多 Provider/平台、加固部署和补全运营视图。具体方向见 [Roadmap](ROADMAP.zh-CN.md)。
 

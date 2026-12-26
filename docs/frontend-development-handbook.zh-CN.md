@@ -106,7 +106,7 @@ Human Attention 使用后端聚合结果，不在前端重新计算 owner、Revi
 - `fail_task` 使用 `retry`、`await_human` 和 `fail_work_item`；`retry_prompt` 只随 `retry` 提交。
 - Workflow 恢复提供“继续执行”和“从头执行”，失败时保留输入。继续执行的建议上限使用后端 `recovery_task_ids` 计算，不复制 Claim 终止原因逻辑。
 - 受限执行者不能读取来源 WorkItem 历史，恢复表单应提示 Human 在当前说明中写出需复用的外部成果。
-- Daemon 页的在线判定只使用 Core 返回的 `connectivity` 和 `as_of`，不使用浏览器时钟。总览使用服务端关注排序。详情的历史和健康查询按范围隔离，时段只影响健康图表。展开执行时使用来源实例和 Dispatch ID，实例事件流固定指向当前进程。统计口径见 [API 参考](api-reference.zh-CN.md#daemon-平台观测)。
+- Daemon 页的在线判定只使用 Core 返回的 `connectivity` 和 `as_of`，不使用浏览器时钟。总览使用服务端排序和筛选，顶部统计取最近一次列表响应中的 `summary`。按状态和历史范围分开缓存分页，切换状态不沿用旧列表行。详情的历史和健康查询按范围隔离，时段只影响健康图表。展开执行时使用来源实例和 Dispatch ID，实例事件流固定指向当前进程。统计口径见 [API 参考](api-reference.zh-CN.md#daemon-平台观测)。
 
 ## 10. 验证
 

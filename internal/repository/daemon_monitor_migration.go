@@ -62,3 +62,44 @@ func backfillDaemonEvents(ctx context.Context, tx *sql.Tx, d dialect) error {
 		}
 	}
 }
+
+// Registrations predating 010 kept capacity only in the immutable snapshot.
+func backfillDaemonSlots(ctx context.Context, tx *sql.Tx, d dialect) error {
+	type capacity struct {
+		id    string
+		slots int
+	}
+	var id string
+	for {
+		rows, err := tx.QueryContext(ctx, rebind(d, "SELECT id,payload FROM daemon_instances WHERE id > ? ORDER BY id LIMIT 256"), id)
+		if err != nil {
+			return err
+		}
+		var batch []capacity
+		for rows.Next() {
+			var raw string
+			if err := rows.Scan(&id, &raw); err != nil {
+				rows.Close()
+				return err
+			}
+			v, err := decodeJSON[struct{ Slots int }](raw)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			batch = append(batch, capacity{id, v.Slots})
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, c := range batch {
+			if _, err := tx.ExecContext(ctx, rebind(d, "UPDATE daemon_instances SET slots=? WHERE id=?"), c.slots, c.id); err != nil {
+				return err
+			}
+		}
+		if len(batch) < 256 {
+			return nil
+		}
+	}
+}

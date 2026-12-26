@@ -6,9 +6,9 @@
 
 ### Daemon monitoring
 
-The [observation API](api-reference.md#daemon-platform-observation) adds a fleet overview, dispatch history and execution health across restarts. Existing Daemons can report unchanged. Restart list and event pagination after upgrading because earlier cursors expire.
+The [observation API](api-reference.md#daemon-platform-observation) adds a fleet overview with counts and status filters, dispatch history and execution health across restarts. Existing Daemons can report unchanged. Restart list and event pagination after upgrading because earlier cursors expire.
 
-To upgrade from `v0.1.0-alpha.1`, stop all Core processes sharing the database and back up the database and managed artifacts. Start one new Core first. Automatic migration `009_daemon_monitor` backfills dispatch references and result classifications and adds indexes for SQLite and PostgreSQL. Allow time for all retained events. Check `/healthz` and historical instances before starting the remaining upgraded processes. Avoid older Core writers. To roll back, stop Core, preserve any subsequent writes separately and restore the pre-upgrade backup and binaries.
+To upgrade from `v0.1.0-alpha.1`, stop all Core processes sharing the database and back up the database and managed artifacts. Start one new Core first. Automatic migration `009_daemon_monitor` backfills dispatch references and result classifications and adds indexes for SQLite and PostgreSQL. Migration `010_daemon_slots` backfills the slot capacity of existing instances. Allow time for all retained events and instances. Check `/healthz` and historical instances before starting the remaining upgraded processes. Avoid older Core writers. To roll back, stop Core, preserve any subsequent writes separately and restore the pre-upgrade backup and binaries.
 
 ### First-use setup
 

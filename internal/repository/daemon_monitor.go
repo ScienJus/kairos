@@ -17,55 +17,89 @@ const firstEnd = `NOT EXISTS (SELECT 1 FROM daemon_events prior
  WHERE prior.instance_id=e.instance_id AND prior.dispatch_id=e.dispatch_id
  AND prior.kind='dispatch_ended' AND prior.sequence<e.sequence AND prior.received_at>=?)`
 
-func (r *SQLRepository) ListDaemons(ctx context.Context, f daemonobs.ListFilter) ([]daemonobs.Overview, error) {
-	rank := "0"
-	args := []any{databaseTime(f.AsOf.Add(-24 * time.Hour)), databaseTime(f.AsOf), databaseTime(f.AsOf.Add(-daemonobs.EventRetention))}
-	if f.Attention {
-		rank = `CASE WHEN i.lifecycle='stopped' THEN 3
-    WHEN i.last_report_at < ? THEN 1
-    WHEN i.health='paused' OR stats.incidents > 0 THEN 0 ELSE 2 END`
-		args = append(args, databaseTime(f.AsOf.Add(-daemonobs.StaleAfter)))
-	}
+// Compute totals and the selected page in one database snapshot. Keep the
+// full instance payload out of the aggregation and load it only for page IDs.
+func (r *SQLRepository) ListDaemons(ctx context.Context, f daemonobs.ListFilter) (daemonobs.OverviewPage, error) {
+	args := []any{databaseTime(f.AsOf.Add(-24 * time.Hour)), databaseTime(f.AsOf),
+		databaseTime(f.AsOf.Add(-daemonobs.EventRetention)), databaseTime(f.AsOf.Add(-daemonobs.StaleAfter))}
 	query := `WITH stats AS (
    SELECT instance_id, COUNT(*) AS dispatches,
-    SUM(CASE WHEN dispatch_result='incident' THEN 1 ELSE 0 END) AS incidents
+    COUNT(*) FILTER (WHERE dispatch_result='incident') AS incidents
    FROM daemon_events e WHERE e.kind='dispatch_ended' AND e.received_at >= ? AND e.received_at <= ?
     AND ` + firstEnd + ` GROUP BY e.instance_id
-  ), ranked AS (
-   SELECT i.*,
-    COALESCE(stats.dispatches,0) AS dispatches, COALESCE(stats.incidents,0) AS incidents, ` + rank + ` AS priority
-   FROM daemon_instances i LEFT JOIN stats ON stats.instance_id=i.id
-  ) SELECT ` + daemonColumns + `,dispatches,incidents,priority FROM ranked WHERE 1=1`
+  ), fleet AS (
+   SELECT i.id,i.last_report_at,i.active_count,i.slots,
+    CASE WHEN i.lifecycle='stopped' THEN 'stopped'
+         WHEN i.last_report_at < ? THEN 'stale' ELSE 'reporting' END AS connectivity,
+    (i.lifecycle='running' AND i.health='paused') AS paused,
+    COALESCE(stats.dispatches,0) AS dispatches, COALESCE(stats.incidents,0) AS incidents
+   FROM daemon_instances i LEFT JOIN stats ON stats.instance_id=i.id WHERE 1=1`
 	if f.AgentID != "" {
-		query += " AND agent_id=?"
+		query += " AND i.agent_id=?"
 		args = append(args, f.AgentID)
 	}
 	if !f.IncludeHistory {
-		query += " AND last_report_at>=?"
+		query += " AND i.last_report_at>=?"
 		args = append(args, databaseTime(f.Since))
 	}
+	rank := "0"
+	if f.Attention {
+		rank = `CASE WHEN connectivity='stopped' THEN 3 WHEN connectivity='stale' THEN 1
+			WHEN paused OR incidents>0 THEN 0 ELSE 2 END`
+	}
+	// Two individually valid capacities can overflow a signed SQL SUM.
+	// Use the console's numeric range for these display-only totals.
+	query += `), totals AS (
+   SELECT COUNT(*) AS total,
+    COUNT(*) FILTER (WHERE connectivity='reporting') AS reporting,
+    COUNT(*) FILTER (WHERE connectivity='reporting' AND paused) AS paused,
+    COUNT(*) FILTER (WHERE connectivity='stale') AS stale,
+    COUNT(*) FILTER (WHERE connectivity='stopped') AS stopped,
+    COUNT(*) FILTER (WHERE incidents>0) AS affected,
+    COALESCE(SUM(CAST(active_count AS DOUBLE PRECISION)) FILTER (WHERE connectivity='reporting'),0) AS used_slots,
+    COALESCE(SUM(CAST(slots AS DOUBLE PRECISION)) FILTER (WHERE connectivity='reporting'),0) AS capacity
+   FROM fleet
+  ), ranked AS (
+   SELECT *, ` + rank + ` AS priority FROM fleet WHERE 1=1`
+	switch f.Status {
+	case "paused":
+		query += " AND connectivity='reporting' AND paused"
+	case "incidents":
+		query += " AND incidents>0"
+	case "reporting", "stale", "stopped":
+		query += " AND connectivity=?"
+		args = append(args, f.Status)
+	}
+	query += "), page AS (SELECT id AS page_id,priority,dispatches,incidents FROM ranked WHERE 1=1"
 	if c := f.Before; c != nil {
 		query += " AND (priority>? OR (priority=? AND (last_report_at<? OR (last_report_at=? AND id>?))))"
 		at := databaseTime(c.LastReportAt)
 		args = append(args, c.Priority, c.Priority, at, at, c.ID)
 	}
-	query += " ORDER BY priority,last_report_at DESC,id LIMIT ?"
-	args = append(args, f.Limit+1)
-	rows, err := r.db.QueryContext(ctx, rebind(r.dialect, query), args...)
+	query += ` ORDER BY priority,last_report_at DESC,id LIMIT ?)
+  SELECT ` + daemonColumns + `, COALESCE(page.dispatches,0),COALESCE(page.incidents,0),COALESCE(page.priority,0),
+    totals.total,totals.reporting,totals.paused,totals.stale,totals.stopped,totals.affected,totals.used_slots,totals.capacity
+  FROM totals LEFT JOIN page ON TRUE LEFT JOIN daemon_instances i ON i.id=page.page_id
+  ORDER BY page.priority,i.last_report_at DESC,i.id`
+	rows, err := r.db.QueryContext(ctx, rebind(r.dialect, query), append(args, f.Limit+1)...)
 	if err != nil {
-		return nil, normalizeError(err)
+		return daemonobs.OverviewPage{}, normalizeError(err)
 	}
 	defer rows.Close()
-	var values []daemonobs.Overview
+	var page daemonobs.OverviewPage
+	s := &page.Summary
 	for rows.Next() {
-		var value daemonobs.Overview
-		value.Instance, err = scanDaemon(rows, &value.Dispatches, &value.Incidents, &value.Priority)
+		var v daemonobs.Overview
+		v.Instance, err = scanDaemon(rows, &v.Dispatches, &v.Incidents, &v.Priority,
+			&s.Total, &s.Reporting, &s.Paused, &s.Stale, &s.Stopped, &s.Incidents, &s.ActiveCount, &s.Slots)
 		if err != nil {
-			return nil, err
+			return daemonobs.OverviewPage{}, err
 		}
-		values = append(values, value)
+		if v.ID != "" {
+			page.Data = append(page.Data, v)
+		}
 	}
-	return values, rows.Err()
+	return page, rows.Err()
 }
 
 func scopePredicate(scope daemonobs.Scope) (string, string) {

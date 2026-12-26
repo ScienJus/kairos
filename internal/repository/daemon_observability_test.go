@@ -29,6 +29,7 @@ func TestDaemonReportRevisionAndConnectivity(t *testing.T) {
 	corrupted.ID = "wrong"
 	corrupted.LastReportAt = now.Add(-time.Hour)
 	corrupted.Health = "paused"
+	corrupted.Slots = 99
 	corrupted.LastRevision = 99
 	corrupted.Lifecycle = "stopped"
 	payload, err := json.Marshal(corrupted)
@@ -39,10 +40,11 @@ func TestDaemonReportRevisionAndConnectivity(t *testing.T) {
 		t.Fatal(err)
 	}
 	inspected, err := service.Inspect(ctx, id)
-	if err != nil || inspected.AgentID != "agent-a" || inspected.ID != id || inspected.Connectivity != "reporting" || inspected.Health != "unknown" {
+	if err != nil || inspected.AgentID != "agent-a" || inspected.ID != id || inspected.Slots != 1 || inspected.Connectivity != "reporting" || inspected.Health != "unknown" {
 		t.Fatalf("monitor must use the stored identity and connectivity columns: %+v %v", inspected, err)
 	}
-	overview, err := service.List(ctx, daemonobs.ListFilter{Limit: 1, Attention: true})
+	page, err := service.List(ctx, daemonobs.ListFilter{Limit: 1, Attention: true})
+	overview := page.Data
 	if err != nil || len(overview) != 1 || overview[0].ID != id || overview[0].LastRevision != 0 ||
 		overview[0].Connectivity != "reporting" || overview[0].Health != "unknown" || overview[0].Priority != 2 {
 		t.Fatalf("overview must agree with the columns used for ordering: %+v %v", overview, err)

@@ -1,0 +1,1 @@
+ALTER TABLE daemon_instances ADD COLUMN slots BIGINT NOT NULL DEFAULT 1 CHECK (slots > 0);

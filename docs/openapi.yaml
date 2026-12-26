@@ -369,6 +369,10 @@ paths:
           in: query
           description: Attention prioritizes reporting instances with paused admission or incidents in the last 24 hours, then stale, remaining reporting and stopped instances. Within each group, newest report first, then ID ascending.
           schema: { type: string, enum: [recent, attention], default: recent }
+        - name: status
+          in: query
+          description: Selects instances before pagination. Paused means reporting with running lifecycle and paused admission. Incidents selects any instance with at least one execution incident in the last 24 hours. Changing status requires restarting pagination.
+          schema: { type: string, enum: [all, reporting, paused, stale, incidents, stopped], default: all }
         - name: agent_id
           in: query
           schema: { type: string }
@@ -1579,10 +1583,24 @@ components:
       type: object
       required: [data]
       properties: { data: { $ref: '#/components/schemas/DaemonInstance' } }
+    DaemonSummary:
+      type: object
+      description: Counts in the agent_id and include_history scope, before status and cursor filtering. All fields are zero for an empty scope.
+      required: [total, reporting, paused, stale, incidents, stopped, active_count, slots]
+      properties:
+        total: { type: integer, minimum: 0 }
+        reporting: { type: integer, minimum: 0 }
+        paused: { type: integer, minimum: 0, description: Reporting instances with running lifecycle and paused admission. }
+        stale: { type: integer, minimum: 0 }
+        incidents: { type: integer, minimum: 0, description: Instances with at least one incident in the last 24 hours across all connectivity states. }
+        stopped: { type: integer, minimum: 0 }
+        active_count: { type: integer, minimum: 0, description: Occupied slots on reporting instances including omitted dispatches. }
+        slots: { type: integer, minimum: 0, description: Total configured slots on reporting instances. }
     DaemonInstanceListResponse:
       type: object
-      required: [data, next_cursor, as_of]
+      required: [data, next_cursor, as_of, summary]
       properties:
+        summary: { $ref: '#/components/schemas/DaemonSummary' }
         data: { type: array, items: { $ref: '#/components/schemas/DaemonOverview' } }
         next_cursor: { $ref: '#/components/schemas/NullableCursor' }
         as_of: { $ref: '#/components/schemas/DateTime' }

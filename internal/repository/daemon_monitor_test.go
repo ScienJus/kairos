@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 
@@ -102,9 +103,13 @@ func TestDaemonMonitor(t *testing.T) {
 			event(304, "dispatch_ended", "", daemonobs.EventDetails{}))
 		check := func() {
 			t.Helper()
-			values, err := obs.List(ctx, daemonobs.ListFilter{Attention: true, Limit: 10})
+			page, err := obs.List(ctx, daemonobs.ListFilter{Attention: true, Limit: 10})
+			values := page.Data
 			if err != nil {
 				t.Fatal(err)
+			}
+			if page.Summary != (daemonobs.Summary{Total: 3, Reporting: 2, Stale: 1, Incidents: 2, ActiveCount: 1, Slots: 4}) {
+				t.Fatalf("fleet summary=%+v", page.Summary)
 			}
 			if len(values) != 3 || values[0].ID != current || values[0].Dispatches != 3 || values[0].Incidents != 2 || values[1].ID != other || values[2].ID != old {
 				t.Fatalf("overview=%+v", values)
@@ -153,7 +158,7 @@ func TestDaemonMonitor(t *testing.T) {
 		}
 		check()
 		// Restore the 008 schema while retaining its original payloads, then upgrade in place.
-		for _, sql := range []string{"DROP INDEX daemon_events_dispatch_idx", "DROP INDEX daemon_events_health_idx", "ALTER TABLE daemon_events DROP COLUMN dispatch_id", "ALTER TABLE daemon_events DROP COLUMN dispatch_result", "DELETE FROM schema_migrations WHERE version='009_daemon_monitor'"} {
+		for _, sql := range []string{"DROP INDEX daemon_events_dispatch_idx", "DROP INDEX daemon_events_health_idx", "ALTER TABLE daemon_events DROP COLUMN dispatch_id", "ALTER TABLE daemon_events DROP COLUMN dispatch_result", "ALTER TABLE daemon_instances DROP COLUMN slots", "DELETE FROM schema_migrations WHERE version IN ('009_daemon_monitor','010_daemon_slots')"} {
 			if _, err := repo.db.ExecContext(ctx, sql); err != nil {
 				t.Fatal(err)
 			}
@@ -192,7 +197,8 @@ func TestDaemonMonitoringBoundaries(t *testing.T) {
 		}
 		list := func() daemonobs.Overview {
 			t.Helper()
-			rows, err := obs.List(ctx, daemonobs.ListFilter{AgentID: "runner", Attention: true, Limit: 1})
+			page, err := obs.List(ctx, daemonobs.ListFilter{AgentID: "runner", Attention: true, Limit: 1})
+			rows := page.Data
 			if err != nil || len(rows) != 1 {
 				t.Fatalf("list: %v %v", rows, err)
 			}
@@ -239,6 +245,95 @@ func TestDaemonMonitoringBoundaries(t *testing.T) {
 			if err != nil || row.Incidents != tt.incidents || h.Incidents != tt.incidents || !h.HasGaps || row.DroppedEvents != 2 {
 				t.Errorf("at 30d+%v: incidents=%d/%d gaps=%v dropped=%d err=%v", tt.delta, row.Incidents, h.Incidents, h.HasGaps, row.DroppedEvents, err)
 			}
+		}
+	})
+}
+
+func TestDaemonStatusFilters(t *testing.T) {
+	forEachSQLRepository(t, func(t *testing.T, repo *SQLRepository, _ func(*testing.T) *SQLRepository) {
+		ctx := context.Background()
+		end := time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC)
+		now := end
+		svc := daemonobs.New(repo, func() time.Time { return now })
+		const old = "10000000-0000-0000-0000-000000000010"
+		const stale = "10000000-0000-0000-0000-000000000011"
+		const paused = "10000000-0000-0000-0000-000000000012"
+		const stopping = "10000000-0000-0000-0000-000000000013"
+		const stopped = "10000000-0000-0000-0000-000000000014"
+		const agent = "filter-agent"
+		add := func(id, life string, age time.Duration, incident bool) {
+			t.Helper()
+			now = end.Add(-age)
+			_, _, err := svc.Register(ctx, agent, daemonobs.Registration{ID: id, Name: "worker", Slots: 3, DaemonVersion: "test", Adapter: "local", ProcessStartedAt: now})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				_, _ = repo.db.ExecContext(ctx, rebind(repo.dialect, "DELETE FROM daemon_instances WHERE id=?"), id)
+			})
+			r := daemonobs.Report{Revision: 1, Health: "paused", Lifecycle: life, ActiveCount: 1, OmittedActiveCount: 1}
+			if incident {
+				r.Events = []daemonobs.Event{{Sequence: 1, Kind: "dispatch_ended", OccurredAt: now, Details: daemonobs.EventDetails{Reason: "lease_lost"}}}
+			}
+			if err := svc.Report(ctx, agent, id, r); err != nil {
+				t.Fatal(err)
+			}
+		}
+		add(old, "running", daemonobs.EventRetention+time.Microsecond, false)
+		add(stale, "running", daemonobs.StaleAfter+time.Microsecond, true)
+		add(paused, "running", daemonobs.StaleAfter, false)
+		add(stopping, "stopping", 0, false)
+		add(stopped, "stopped", 0, true)
+		now = end
+		want := daemonobs.Summary{Total: 4, Reporting: 2, Paused: 1, Stale: 1, Stopped: 1, Incidents: 2, ActiveCount: 2, Slots: 6}
+		for status, ids := range map[string][]string{
+			"all": {paused, stale, stopping, stopped}, "reporting": {paused, stopping}, "stale": {stale}, "paused": {paused}, "stopped": {stopped}, "incidents": {stale, stopped},
+		} {
+			f := daemonobs.ListFilter{Status: status, AgentID: agent, Limit: 1, Attention: true}
+			for i := 0; i <= len(ids); i++ {
+				page, err := svc.List(ctx, f)
+				if err != nil || page.Summary != want || !page.AsOf.Equal(end) {
+					t.Fatalf("%s summary %v err=%v", status, page.Summary, err)
+				}
+				if i == len(ids) {
+					if page.Data == nil || len(page.Data) != 0 {
+						t.Fatalf("%s after last: %v", status, page.Data)
+					}
+					break
+				}
+				if len(page.Data) == 0 || page.Data[0].ID != ids[i] {
+					t.Fatalf("%s[%d]: %v", status, i, page.Data)
+				}
+				row := page.Data[0]
+				f.Before = &daemonobs.InstanceCursor{Priority: row.Priority, ID: row.ID, LastReportAt: row.LastReportAt}
+			}
+		}
+		page, err := svc.List(ctx, daemonobs.ListFilter{AgentID: agent, IncludeHistory: true, Limit: 10, Status: "stale"})
+		if err != nil || page.Summary.Total != 5 || page.Summary.Stale != 2 || len(page.Data) != 2 || page.Data[1].ID != old {
+			t.Fatalf("include history: %+v %v", page, err)
+		}
+	})
+}
+
+func TestDaemonSummaryLargeCapacity(t *testing.T) {
+	forEachSQLRepository(t, func(t *testing.T, repo *SQLRepository, _ func(*testing.T) *SQLRepository) {
+		ctx := context.Background()
+		now := time.Now().UTC()
+		obs := daemonobs.New(repo, func() time.Time { return now })
+		// On 64-bit systems the total exceeds the signed BIGINT range.
+		const capacity = math.MaxInt/2 + 1
+		for _, id := range []string{"20000000-0000-0000-0000-000000000010", "20000000-0000-0000-0000-000000000011"} {
+			_, _, err := obs.Register(ctx, "large-fleet", daemonobs.Registration{ID: id, ProcessStartedAt: now, DaemonVersion: "test", Adapter: "local", Slots: capacity})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				_, _ = repo.db.ExecContext(ctx, rebind(repo.dialect, "DELETE FROM daemon_instances WHERE id=?"), id)
+			})
+		}
+		page, err := obs.List(ctx, daemonobs.ListFilter{AgentID: "large-fleet", Limit: 1})
+		if err != nil || page.Summary.Reporting != 2 || page.Summary.Slots != 2*float64(capacity) {
+			t.Fatalf("capacity summary=%+v err=%v", page.Summary, err)
 		}
 	})
 }

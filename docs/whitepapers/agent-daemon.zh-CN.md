@@ -144,7 +144,7 @@ MVP 使用内存 Dispatch，不在进程重启后恢复旧运行。优雅停机�
 
 Daemon 使用 Agent Identity Token 向 Core 尽力上报实例快照和关键事件。遥测失败不改变调度、Claim、heartbeat 或 outcome 处理；平台上的状态只是运行上报，业务事实仍以 Core 记录为准。
 
-同一 Agent 身份下的历史可以跨进程汇总，连接和当前负载始终按实例展示。运行异常与业务失败独立判断。实例连接状态、快照/事件契约、保留周期和控制台语义见[平台可观测性设计](../daemon-observability-design.zh-CN.md)。
+同一 Agent 身份下的历史可以跨进程汇总，连接状态与当前负载归属各自的实例。总览只汇总最近有上报的实例容量。运行异常与业务失败独立判断。实例连接状态、快照/事件契约、保留周期和控制台语义见[平台可观测性设计](../daemon-observability-design.zh-CN.md)。
 
 ## Agent Daemon 不变量
 

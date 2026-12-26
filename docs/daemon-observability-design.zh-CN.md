@@ -102,14 +102,14 @@ Reporter 使用同一 Core URL 和 Agent Identity Token，但拥有独立超时�
 
 ## 8. 控制台
 
-总览按需要关注的程度排列实例，区分上报、接单、并发负载和最近异常。未加载完所有分页时，顶部计数标记为当前已加载范围。详情页展示
+总览按需要关注的程度排列实例，区分上报、接单、并发负载和最近异常。顶部统计覆盖当前范围的所有实例，点选统计项可筛选列表。详情页展示
 
 1. 连接新鲜度、最后上报和调度健康；
 2. Active Dispatch 的候选类型、阶段、Claim 确定性和业务对象链接；
 3. 可切换当前进程或同一 Agent 全部实例的执行历史、健康趋势、异常原因和缺口提示。按实例和 Dispatch 展开事件，另保留当前进程原始事件流；
 4. 按需展开的实例 ID、版本、Adapter 和 slots。
 
-迁移 `009_daemon_monitor` 将 `dispatch_id`、`dispatch_result` 存为查询列。服务端按相同逻辑处理旧事件和新上报，读取时批量匹配工作标题。历史、时间窗口和结果分类见 [API 参考](api-reference.zh-CN.md#daemon-平台观测)。升级顺序见 [发布说明](release-notes.zh-CN.md)。
+迁移 `009_daemon_monitor` 将 `dispatch_id`、`dispatch_result` 存为查询列。迁移 `010_daemon_slots` 将注册快照的并发容量回填到独立列，用于在线实例的容量汇总。服务端按相同逻辑处理旧事件和新上报，读取时批量匹配工作标题。历史、时间窗口和结果分类见 [API 参考](api-reference.zh-CN.md#daemon-平台观测)。升级顺序见 [发布说明](release-notes.zh-CN.md)。
 
 只在 Daemon 页可见时每 15 秒轮询。过期快照明确标记为“上次报告”，请求失败保留最后成功读取时间。界面不提供停止、重启或清空 quarantine 的远程控制。
 

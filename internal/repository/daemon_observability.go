@@ -32,9 +32,9 @@ func (r *SQLRepository) RegisterDaemon(ctx context.Context, value daemonobs.Inst
 			return err
 		}
 		query := rebind(r.dialect, `INSERT INTO daemon_instances
-			(id, agent_id, registered_at, last_report_at, last_revision, lifecycle, health, active_count, payload)
-			VALUES (?, ?, ?, ?, 0, 'running', 'unknown', 0, ?) ON CONFLICT (id) DO NOTHING`)
-		res, err := store.tx.ExecContext(ctx, query, value.ID, value.AgentID, databaseTime(value.RegisteredAt), databaseTime(value.LastReportAt), string(payload))
+			(id, agent_id, registered_at, last_report_at, last_revision, lifecycle, health, active_count, slots, payload)
+			VALUES (?, ?, ?, ?, 0, 'running', 'unknown', 0, ?, ?) ON CONFLICT (id) DO NOTHING`)
+		res, err := store.tx.ExecContext(ctx, query, value.ID, value.AgentID, databaseTime(value.RegisteredAt), databaseTime(value.LastReportAt), value.Slots, string(payload))
 		if err != nil {
 			return normalizeError(err)
 		}
@@ -134,35 +134,36 @@ func optionalTime(value *time.Time) any {
 	return databaseTime(*value)
 }
 
-const daemonColumns = "id,agent_id,registered_at,last_report_at,stopped_at,last_revision,lifecycle,health,active_count,payload"
+const daemonColumns = "id,agent_id,registered_at,last_report_at,stopped_at,last_revision,lifecycle,health,active_count,slots,payload"
 
 // Keep the snapshot consistent with the columns used for ownership, ordering
 // and lifecycle decisions on both reads and subsequent reports.
 func scanDaemon(row interface{ Scan(...any) error }, extra ...any) (daemonobs.Instance, error) {
-	var v daemonobs.Instance
-	var registered, last scannedTime
-	var stopped nullableScannedTime
-	var raw string
-	fields := []any{&v.ID, &v.AgentID, &registered, &last, &stopped, &v.LastRevision, &v.Lifecycle, &v.Health, &v.ActiveCount, &raw}
+	// The overview left join yields one row with no instance when only the
+	// summary matches. Single-instance reads still use sql.ErrNoRows.
+	var id, agentID, lifecycle, health, raw sql.NullString
+	var registered, last, stopped nullableScannedTime
+	var revision, active, slots sql.NullInt64
+	fields := []any{&id, &agentID, &registered, &last, &stopped, &revision, &lifecycle, &health, &active, &slots, &raw}
 	err := row.Scan(append(fields, extra...)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return daemonobs.Instance{}, daemonobs.ErrNotFound
 	}
-	if err != nil {
+	if err != nil || !id.Valid {
 		return daemonobs.Instance{}, normalizeError(err)
 	}
-	value, err := decodeJSON[daemonobs.Instance](raw)
+	value, err := decodeJSON[daemonobs.Instance](raw.String)
 	if err != nil {
 		return daemonobs.Instance{}, err
 	}
-	value.ID, value.AgentID = v.ID, v.AgentID
+	value.ID, value.AgentID = id.String, agentID.String
 	value.RegisteredAt, value.LastReportAt = registered.Time, last.Time
 	value.StoppedAt = nil
 	if stopped.Valid {
 		value.StoppedAt = &stopped.Time
 	}
-	value.LastRevision, value.Lifecycle = v.LastRevision, v.Lifecycle
-	value.Health, value.ActiveCount = v.Health, v.ActiveCount
+	value.LastRevision, value.Lifecycle = revision.Int64, lifecycle.String
+	value.Health, value.ActiveCount, value.Slots = health.String, int(active.Int64), int(slots.Int64)
 	return value, nil
 }
 

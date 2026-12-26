@@ -144,7 +144,7 @@ Cross-process recovery requires a durable Dispatch journal, external runtime sup
 
 Daemon best-effort reports instance snapshots and meaningful events to Core with its Agent Identity Token. Telemetry failure never changes scheduling, Claims, heartbeats, or outcome handling. Reported status is operational observation; Core business records remain authoritative.
 
-History can span restarts of one Agent identity. Connectivity and live load belong to each process. A business failure can be a successfully delivered outcome. See the [platform observability design (Chinese)](../daemon-observability-design.zh-CN.md) for connectivity, report/event, retention, and console semantics.
+History can span restarts of one Agent identity. Connectivity and live load belong to each process. Fleet capacity includes only instances still reporting. A business failure can be a successfully delivered outcome. See the [platform observability design (Chinese)](../daemon-observability-design.zh-CN.md) for connectivity, report/event, retention, and console semantics.
 
 ## Agent Daemon Invariants
 

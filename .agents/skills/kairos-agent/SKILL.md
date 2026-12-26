@@ -11,7 +11,7 @@ Use the Kairos MCP server as the durable coordination layer. Perform the actual 
 
 This skill requires a running Kairos server and its MCP tools configured in the current agent client. Installing the skill only installs instructions; it does not start the server, configure MCP, or provision an Agent identity. The skill can be used from another project without a Kairos repository checkout. For setup, use the [installation guide](https://github.com/ScienJus/kairos/blob/main/docs/installation.md#connect-your-agent) and [API Reference](https://github.com/ScienJus/kairos/blob/main/docs/api-reference.md).
 
-Daemon monitoring is a Human-only console and HTTP feature. Use MCP Claim and work context for execution decisions. An observation gap or a reported runtime incident does not authorize a new Claim or establish a business outcome.
+Daemon monitoring, including fleet totals and status filters, is available to Humans through the console and HTTP API. Use MCP Claim and work context for execution decisions. An observation gap or a reported runtime incident does not authorize a new Claim or establish a business outcome.
 
 ## Execution loop
 

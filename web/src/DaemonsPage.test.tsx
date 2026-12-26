@@ -22,6 +22,7 @@ const instance: DaemonOverview = {
   omitted_active_count: 0, dropped_events: 0, last_revision: 2,
 }
 
+const summary = { total: 1, reporting: 0, stale: 1, paused: 0, stopped: 0, incidents: 1, active_count: 0, slots: 0 }
 const health: DaemonHealthReport = {
   as_of: instance.as_of, buckets: [{ start: instance.last_report_at, dispatches: 5, incidents: 2 }], dispatches: 5, incidents: 2, applied: 3,
   consecutive_incidents: 2, retried: 1, pauses: 0, quarantined: 1, last_applied_at: instance.last_report_at, has_gaps: false, reasons: [{ reason: 'protocol_error', count: 2 }],
@@ -31,7 +32,7 @@ beforeEach(() => {
   vi.spyOn(api, 'getDaemonHealth').mockResolvedValue(health)
   vi.spyOn(api, 'listDaemonRuns').mockResolvedValue({ data: [], next_cursor: null })
   localStorage.setItem('kairos-console-locale', 'en')
-  vi.spyOn(api, 'listDaemons').mockResolvedValue({ data: [instance], next_cursor: null, as_of: instance.as_of })
+  vi.spyOn(api, 'listDaemons').mockResolvedValue({ data: [instance], next_cursor: null, summary, as_of: instance.as_of })
   vi.spyOn(api, 'getDaemon').mockResolvedValue(instance)
   vi.spyOn(api, 'listDaemonEvents').mockResolvedValue({ data: [{ sequence: 1, kind: 'dispatch_ended', candidate_kind: 'task', occurred_at: '2026-09-20T12:00:30Z', received_at: '2026-09-20T12:00:31Z', dispatch_id: 'dispatch-a', work_item_id: 'work-a', task_id: 'task-a', claim_id: 'claim-a', details: { state: 'finished', outcome: 'candidate_declined', applied: false, attempts: 2, duration_ms: 2000 } }], next_cursor: null })
 })
@@ -55,7 +56,7 @@ it('shows an instance card before opening its work and history', async () => {
 
 it('keeps separate instances recognizable when they share a name', async () => {
   const second = { ...instance, id: 'b357a99e-1b52-419e-a8d4-184211cb7a6f' }
-  vi.mocked(api.listDaemons).mockResolvedValue({ data: [instance, second], next_cursor: null, as_of: instance.as_of })
+  vi.mocked(api.listDaemons).mockResolvedValue({ data: [instance, second], next_cursor: null, summary, as_of: instance.as_of })
   const navigate = renderPage(null)
   expect(await screen.findByText('#4d383a')).toBeInTheDocument()
   expect(screen.getByText('#b357a9')).toBeInTheDocument()
@@ -91,7 +92,7 @@ it('states the event retention window when no retained activity is available', a
 })
 
 it('shows a fresh stopping instance as shutting down', async () => {
-  vi.mocked(api.listDaemons).mockResolvedValue({ data: [{ ...instance, connectivity: 'reporting', lifecycle: 'stopping', health: 'healthy' }], next_cursor: null, as_of: instance.as_of })
+  vi.mocked(api.listDaemons).mockResolvedValue({ data: [{ ...instance, connectivity: 'reporting', lifecycle: 'stopping', health: 'healthy' }], next_cursor: null, summary, as_of: instance.as_of })
   renderPage(null)
   expect(await screen.findByText('Stopping')).toBeInTheDocument()
   expect(screen.getByText('Shutting down; no new work will be accepted.')).toBeInTheDocument()
@@ -107,7 +108,7 @@ it('does not describe an initial list failure as an empty result', async () => {
 it('does not declare the present section empty while more pages remain', async () => {
   vi.mocked(api.listDaemons).mockResolvedValue({
     data: [{ ...instance, lifecycle: 'stopped', connectivity: 'stopped', stopped_at: instance.last_report_at }],
-    next_cursor: 'next-page', as_of: instance.as_of,
+    next_cursor: 'next-page', summary, as_of: instance.as_of,
   })
   renderPage(null)
   expect(await screen.findByRole('button', { name: /Office/ })).toBeInTheDocument()
@@ -125,7 +126,7 @@ it.each([
 })
 
 it('shows fresh work, slot usage, incidents and paused admission together', async () => {
-  vi.mocked(api.listDaemons).mockResolvedValue({ data: [{ ...instance, connectivity: 'reporting' }], next_cursor: null, as_of: instance.as_of })
+  vi.mocked(api.listDaemons).mockResolvedValue({ data: [{ ...instance, connectivity: 'reporting' }], next_cursor: null, summary, as_of: instance.as_of })
   renderPage(null)
   const row = await screen.findByRole('button', { name: /Office/ })
   expect(row).toHaveTextContent('Draft')
@@ -183,12 +184,37 @@ it('keeps the snapshot visible when history fails and warns about gaps from olde
 
 it('counts a Daemon once if it stops and moves to a later page while loading', async () => {
   vi.mocked(api.listDaemons)
-    .mockResolvedValueOnce({ data: [{ ...instance, connectivity: 'reporting' }], next_cursor: 'more', as_of: instance.as_of })
-    .mockResolvedValueOnce({ data: [{ ...instance, lifecycle: 'stopped', connectivity: 'stopped', stopped_at: instance.last_report_at }], next_cursor: null, as_of: instance.as_of })
+    .mockResolvedValueOnce({ data: [{ ...instance, connectivity: 'reporting' }], next_cursor: 'more', summary: { ...summary, reporting: 1, active_count: 1, slots: 2 }, as_of: instance.as_of })
+    .mockResolvedValueOnce({ data: [{ ...instance, lifecycle: 'stopped', connectivity: 'stopped', stopped_at: instance.last_report_at }], next_cursor: null, summary: { ...summary, stopped: 1, stale: 0 }, as_of: instance.as_of })
   renderPage(null)
   await userEvent.click(await screen.findByRole('button', { name: 'Load more' }))
   expect(await screen.findByText('No Daemons have reported recently.')).toBeInTheDocument()
   expect(screen.getAllByRole('button', { name: /Office/ })).toHaveLength(1)
-  expect(screen.getByText('Reporting').nextElementSibling).toHaveTextContent('0')
+  expect(screen.getByRole('button', { name: 'Reporting 0' })).toBeVisible()
   expect(screen.getByText('Slots in use').nextElementSibling).toHaveTextContent('0 / 0')
+})
+
+it('shows fleet totals before loading later pages and filters the full scope on the server', async () => {
+  const user = userEvent.setup()
+  const counts = { ...summary, total: 73, reporting: 70, stopped: 2, paused: 0, incidents: 9, active_count: 13, slots: 80 }
+  vi.mocked(api.listDaemons).mockImplementation(async (_, cursor, history, status) => ({
+    data: status === 'paused' ? [] : [instance],
+    next_cursor: status === 'incidents' && !cursor ? 'incidents-page-two' : null,
+    summary: history ? { ...counts, total: 81, stopped: 10 } : counts,
+    as_of: instance.as_of,
+  }))
+  renderPage(null)
+  expect(await screen.findByRole('button', { name: 'All instances 73', pressed: true })).toBeVisible()
+  expect(screen.getByText('13 / 80')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Incidents · 24h 9' }))
+  await user.click(await screen.findByRole('button', { name: 'Load more' }))
+  expect(api.listDaemons).toHaveBeenLastCalledWith(identity, 'incidents-page-two', false, 'incidents')
+  await user.click(screen.getByRole('button', { name: 'Paused 0' }))
+  expect(await screen.findByText('No Daemons match this filter.')).toBeVisible()
+  expect(screen.queryByRole('button', { name: /Office/ })).not.toBeInTheDocument()
+  expect(api.listDaemons).toHaveBeenLastCalledWith(identity, undefined, false, 'paused')
+  await user.click(screen.getByRole('checkbox', { name: 'Include older instances (30+ days)' }))
+  expect(await screen.findByRole('button', { name: 'All instances 81' })).toBeVisible()
+  expect(api.listDaemons).toHaveBeenLastCalledWith(identity, undefined, true, 'paused')
+  expect(screen.getByRole('button', { name: 'Paused 0', pressed: true })).toBeVisible()
 })

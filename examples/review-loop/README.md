@@ -30,7 +30,7 @@ An installed release package can run `sh examples/review-loop/run.sh` with the s
 
 ## Watch the run
 
-Sign in as the Human and open **Daemons** to see what Writer and Checker are doing. Expand an execution to inspect its events and open the related work. Choose all instances of the Agent for history across restarts. A confirmed Checker request for human intervention counts as a delivered result even though the work needs attention.
+Sign in as the Human and open **Daemons** to see what Writer and Checker are doing. Filter by **No contact** to find a missing process or **Incidents · 24h** to find recent execution problems. Expand an execution to inspect its events and open the related work. Choose all instances of the Agent for history across restarts. A confirmed Checker request for human intervention counts as a delivered result even though the work needs attention.
 
 ## Human intervention and Review
 

@@ -97,7 +97,26 @@ type Instance struct {
 	AsOf               time.Time  `json:"as_of"`
 }
 
+// Summary covers the requested Agent and retention scope before status and pagination.
+type Summary struct {
+	Total       int     `json:"total"`
+	Reporting   int     `json:"reporting"`
+	Paused      int     `json:"paused"`
+	Stale       int     `json:"stale"`
+	Stopped     int     `json:"stopped"`
+	Incidents   int     `json:"incidents"`
+	ActiveCount float64 `json:"active_count"`
+	Slots       float64 `json:"slots"`
+}
+
+type OverviewPage struct {
+	Data    []Overview `json:"data"`
+	Summary Summary    `json:"summary"`
+	AsOf    time.Time  `json:"as_of"`
+}
+
 type ListFilter struct {
+	Status         string
 	Attention      bool
 	AsOf           time.Time
 	AgentID        string
@@ -117,7 +136,7 @@ type Store interface {
 	RegisterDaemon(context.Context, Instance) (Instance, bool, error)
 	SaveDaemonReport(context.Context, string, string, Report, time.Time) error
 	GetDaemon(context.Context, string) (Instance, error)
-	ListDaemons(context.Context, ListFilter) ([]Overview, error)
+	ListDaemons(context.Context, ListFilter) (OverviewPage, error)
 	LoadDaemonTitles(context.Context, map[WorkRef]Titles) error
 	ListDaemonRuns(context.Context, Scope, time.Time, int, *RunCursor) ([]Run, error)
 	WalkDaemonHealth(context.Context, Scope, time.Time, time.Time, func(Event, string)) (bool, error)
@@ -173,28 +192,33 @@ func (s *Service) Get(ctx context.Context, id string) (Instance, error) {
 	return withConnectivity(instance, s.now()), nil
 }
 
-func (s *Service) List(ctx context.Context, filter ListFilter) ([]Overview, error) {
+func (s *Service) List(ctx context.Context, filter ListFilter) (OverviewPage, error) {
 	if filter.Limit < 1 || filter.Limit > MaxPageLimit {
-		return nil, fmt.Errorf("%w: limit must be 1..%d", ErrInvalid, MaxPageLimit)
+		return OverviewPage{}, fmt.Errorf("%w: limit must be 1..%d", ErrInvalid, MaxPageLimit)
 	}
-	now := s.now().UTC().Truncate(time.Microsecond)
-	filter.AsOf = now
+	switch filter.Status {
+	case "", "all", "reporting", "paused", "stale", "stopped", "incidents":
+	default:
+		return OverviewPage{}, fmt.Errorf("%w: invalid daemon status filter", ErrInvalid)
+	}
+	filter.AsOf = s.now().UTC().Truncate(time.Microsecond)
 	if !filter.IncludeHistory {
-		filter.Since = now.Add(-EventRetention)
+		filter.Since = filter.AsOf.Add(-EventRetention)
 	}
-	values, err := s.store.ListDaemons(ctx, filter)
+	page, err := s.store.ListDaemons(ctx, filter)
 	if err != nil {
-		return nil, err
+		return OverviewPage{}, err
 	}
-	if values == nil {
-		values = []Overview{}
+	page.AsOf = filter.AsOf
+	if page.Data == nil {
+		page.Data = []Overview{}
 	}
-	views := make([]*View, len(values))
-	for i := range values {
-		values[i].Instance = withConnectivity(values[i].Instance, now)
-		views[i] = &values[i].View
+	views := make([]*View, len(page.Data))
+	for i := range page.Data {
+		page.Data[i].Instance = withConnectivity(page.Data[i].Instance, filter.AsOf)
+		views[i] = &page.Data[i].View
 	}
-	return values, s.titles(ctx, views, nil)
+	return page, s.titles(ctx, views, nil)
 }
 
 func (s *Service) Events(ctx context.Context, id string, limit int, before int64) ([]Event, error) {
