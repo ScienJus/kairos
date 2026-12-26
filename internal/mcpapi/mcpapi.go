@@ -23,11 +23,11 @@ const (
 	workItemCancelledErrorCode          = "work_item_cancelled"
 )
 
-const serverInstructions = "Use find_work to discover eligible work. Claim empty_blackboard, blackboard_completion, and work_item_acceptance with claim_work_candidate before inspecting and deciding them; heartbeat long decisions and end each coordination claim by creating the chosen follow-up Task, submitting or accepting completion, or releasing it. Read task context before claim_task; execute only after a successful task claim. Follow expected_artifacts, create external deliverables with create_artifact or managed files with upload_artifact, and pass their IDs to submit_task. While its WorkItem is open, end each active Task Claim with submit_task, fail_task, or release_claim. Stop on work_item_cancelled. Resource-creating tools that accept operation_id replay an identical retry; use a new ID when their arguments change. Use get_work_item_context to inspect WorkItems in any lifecycle state by ID and read work_item.failure. Stop current work, heartbeats and mutations on failed, completed or cancelled WorkItems. A failed Workflow may be recovered by a Human using Continue or Start over. After recovery, discover and claim fresh work; ended Claims remain invalid. Identity comes from the MCP transport, never tool arguments. Trusted Actor IDs are trimmed, must be nonblank, and cannot equal dot (.) or dot-dot (..)."
+const serverInstructions = "Use find_work to discover eligible work. Claim empty_blackboard, blackboard_completion, and work_item_acceptance with claim_work_candidate before inspecting and deciding them; heartbeat long decisions and end each coordination claim by creating the chosen follow-up Task, submitting or accepting completion, or releasing it. Use read_artifact for managed file content. Read task context before claim_task; execute only after a successful task claim. Follow expected_artifacts, create external deliverables with create_artifact or managed files with upload_artifact, and pass their IDs to submit_task. While its WorkItem is open, end each active Task Claim with submit_task, fail_task, or release_claim. Stop on work_item_cancelled. Resource-creating tools that accept operation_id replay an identical retry; use a new ID when their arguments change. Use get_work_item_context to inspect WorkItems in any lifecycle state by ID and read work_item.failure. Stop current work, heartbeats and mutations on failed, completed or cancelled WorkItems. A failed Workflow may be recovered by a Human using Continue or Start over. After recovery, discover and claim fresh work; ended Claims remain invalid. Identity comes from the MCP transport, never tool arguments. Trusted Actor IDs are trimmed, must be nonblank, and cannot equal dot (.) or dot-dot (..)."
 
-const taskExecutorInstructions = "You are executing an already claimed Task with a task_executor credential. Use get_task_context and get_work_item_context to read context and submitted Artifacts within the bound WorkItem. Use input_artifacts for exact Workflow inputs and shared_artifacts for Blackboard evidence; staged_artifacts contains only your bound Claim metadata. Follow expected_artifacts; use create_artifact for external deliverables or upload_artifact for managed files, using the bound Task and Claim IDs. For Blackboard work, extend the plan with create_blackboard_task, add_blackboard_relation, or add_blackboard_child_task when needed. Resource-creating tools that accept operation_id replay an identical retry; use a new ID when their arguments change. Return your outcome and Artifact IDs to the Agent Daemon. The Daemon manages discovery, Claim acquisition, renewal, and finalization. If the WorkItem is failed, completed or cancelled, stop current work; a failed Workflow may be recovered by a Human. Stop using this credential when authentication fails; it is valid only while its Claim remains active. Identity and scope come from the MCP transport, never tool arguments."
+const taskExecutorInstructions = "You are executing an already claimed Task with a task_executor credential. Use get_task_context and get_work_item_context to inspect the bound WorkItem. Use read_artifact for submitted managed files. Use input_artifacts for exact Workflow inputs and shared_artifacts for Blackboard evidence; staged_artifacts contains only your bound Claim metadata. Follow expected_artifacts; use create_artifact for external deliverables or upload_artifact for managed files, using the bound Task and Claim IDs. For Blackboard work, extend the plan with create_blackboard_task, add_blackboard_relation, or add_blackboard_child_task when needed. Resource-creating tools that accept operation_id replay an identical retry; use a new ID when their arguments change. Return your outcome and Artifact IDs to the Agent Daemon. The Daemon manages discovery, Claim acquisition, renewal, and finalization. If the WorkItem is failed, completed or cancelled, stop current work; a failed Workflow may be recovered by a Human. Stop using this credential when authentication fails; it is valid only while its Claim remains active. Identity and scope come from the MCP transport, never tool arguments."
 
-const coordinationExecutorInstructions = "You are evaluating an already claimed coordination candidate with a coordination_executor credential. Use get_work_item_context and get_task_context to read context and submitted Artifacts within the bound WorkItem. This credential is read-only. Return your coordination decision to the Agent Daemon; the Daemon manages discovery, Claim acquisition, renewal, and applying the decision. If the WorkItem is failed, completed or cancelled, stop current work; a failed Workflow may be recovered by a Human. Stop using this credential when authentication fails; it is valid only while its Claim remains active. Identity and scope come from the MCP transport, never tool arguments."
+const coordinationExecutorInstructions = "You are evaluating an already claimed coordination candidate with a coordination_executor credential. Use get_work_item_context and get_task_context to inspect the bound WorkItem. Use read_artifact for submitted managed files. This credential is read-only. Return your coordination decision to the Agent Daemon; the Daemon manages discovery, Claim acquisition, renewal, and applying the decision. If the WorkItem is failed, completed or cancelled, stop current work; a failed Workflow may be recovered by a Human. Stop using this credential when authentication fails; it is valid only while its Claim remains active. Identity and scope come from the MCP transport, never tool arguments."
 
 // Options configures MCP transport limits.
 type Options struct {
@@ -138,6 +138,16 @@ func newServer(service *application.Service, actor identity.Identity, schemaCach
 		})
 		output := findWorkView(candidates)
 		return successResult(fmt.Sprintf("Found %d eligible candidate(s).", len(output.Candidates))), output, err
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "read_artifact",
+		Description: "Read a managed Artifact by ID. Each chunk is UTF-8 or Base64. Pass next_offset as offset until null.",
+		Annotations: readOnlyAnnotations(),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input readArtifactInput) (*mcp.CallToolResult, readArtifactOutput, error) {
+		out, err := readArtifact(ctx, service, actor, input)
+		// The SDK also renders the bytes and continuation as JSON for text-only clients.
+		return nil, out, err
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -393,14 +403,14 @@ func newServer(service *application.Service, actor identity.Identity, schemaCach
 
 	if actor.Executor != nil {
 		allowed := map[string]bool{
-			"get_work_item_context": true, "get_task_context": true,
+			"get_work_item_context": true, "get_task_context": true, "read_artifact": true,
 		}
 		if actor.Executor.Profile == identity.TaskExecutor {
 			for _, name := range []string{"create_artifact", "upload_artifact", "create_blackboard_task", "add_blackboard_relation", "add_blackboard_child_task"} {
 				allowed[name] = true
 			}
 		}
-		for _, name := range []string{"find_work", "upload_artifact", "get_work_item_context", "get_task_context", "claim_task", "claim_work_candidate", "heartbeat_coordination_claim", "heartbeat_claim", "create_artifact", "submit_task", "fail_task", "release_claim", "release_coordination_claim", "create_blackboard_task", "add_blackboard_relation", "decompose_blackboard_task", "add_blackboard_child_task", "skip_blackboard_task", "submit_blackboard_completion", "accept_blackboard_completion"} {
+		for _, name := range []string{"find_work", "read_artifact", "upload_artifact", "get_work_item_context", "get_task_context", "claim_task", "claim_work_candidate", "heartbeat_coordination_claim", "heartbeat_claim", "create_artifact", "submit_task", "fail_task", "release_claim", "release_coordination_claim", "create_blackboard_task", "add_blackboard_relation", "decompose_blackboard_task", "add_blackboard_child_task", "skip_blackboard_task", "submit_blackboard_completion", "accept_blackboard_completion"} {
 			if !allowed[name] {
 				server.RemoveTools(name)
 			}
@@ -415,30 +425,30 @@ type findWorkInput struct {
 }
 
 type taskContextInput struct {
-	TaskID string `json:"task_id" jsonschema:"Concrete Kairos task ID."`
+	TaskID string `json:"task_id"`
 }
 
 type workItemContextInput struct {
-	WorkItemID string `json:"work_item_id" jsonschema:"WorkItem ID."`
+	WorkItemID string `json:"work_item_id"`
 }
 
 type claimTaskInput struct {
 	ExecutorToken string `json:"executor_token,omitempty" jsonschema:"Optional krs_claim_ credential generated by a managed executor."`
-	TaskID        string `json:"task_id" jsonschema:"Concrete Kairos task ID."`
+	TaskID        string `json:"task_id"`
 	OperationID   string `json:"operation_id" jsonschema:"Stable unique ID for idempotent retries of this mutation."`
 	LeaseSeconds  int64  `json:"lease_seconds,omitempty" jsonschema:"Requested lease seconds, clamped to server policy."`
 }
 
 type claimWorkCandidateInput struct {
 	ExecutorToken string `json:"executor_token,omitempty" jsonschema:"Optional krs_claim_ credential generated by a managed executor."`
-	WorkItemID    string `json:"work_item_id" jsonschema:"Concrete Blackboard WorkItem ID."`
+	WorkItemID    string `json:"work_item_id"`
 	Kind          string `json:"kind" jsonschema:"Candidate kind: empty_blackboard, blackboard_completion, or work_item_acceptance."`
 	OperationID   string `json:"operation_id" jsonschema:"Stable unique ID for idempotent retries of this mutation."`
 	LeaseSeconds  int64  `json:"lease_seconds,omitempty" jsonschema:"Requested lease seconds, clamped to server policy."`
 }
 
 type heartbeatClaimInput struct {
-	TaskID       string `json:"task_id" jsonschema:"Concrete Kairos task ID."`
+	TaskID       string `json:"task_id"`
 	ClaimID      string `json:"claim_id" jsonschema:"Active claim owned by the current actor."`
 	LeaseSeconds int64  `json:"lease_seconds,omitempty" jsonschema:"Requested lease seconds, clamped to server policy."`
 }
@@ -499,7 +509,7 @@ type failTaskInput struct {
 }
 
 type releaseClaimInput struct {
-	TaskID  string `json:"task_id" jsonschema:"Concrete Kairos task ID."`
+	TaskID  string `json:"task_id"`
 	ClaimID string `json:"claim_id" jsonschema:"Active claim owned by the current actor."`
 	Reason  string `json:"reason,omitempty" jsonschema:"Why the claim is being released, when useful for the next executor or an automated release."`
 }

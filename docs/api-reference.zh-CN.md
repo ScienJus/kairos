@@ -219,12 +219,16 @@ MCP 与 HTTP 复用身份解析和应用层授权。身份来自传输层，不�
 
 | 类别 | 工具 |
 | --- | --- |
-| 发现与上下文 | `find_work`、`get_task_context`、`get_work_item_context` |
+| 发现与上下文 | `find_work`、`get_task_context`、`get_work_item_context`、`read_artifact` |
 | Task Claim 与交付 | `claim_task`、`heartbeat_claim`、`create_artifact`、`upload_artifact`、`release_claim`、`submit_task`、`fail_task` |
 | Coordination Claim | `claim_work_candidate`、`heartbeat_coordination_claim`、`release_coordination_claim` |
 | Blackboard 规划与关闭 | `create_blackboard_task`、`add_blackboard_relation`、`decompose_blackboard_task`、`add_blackboard_child_task`、`skip_blackboard_task`、`submit_blackboard_completion`、`accept_blackboard_completion` |
 
 创建资源的工具要求 `operation_id`：`claim_task`、`claim_work_candidate`、`create_artifact`、`upload_artifact`、`create_blackboard_task`、`decompose_blackboard_task` 和 `add_blackboard_child_task`。相同重试返回原资源，参数改变时必须换 ID。
+
+`read_artifact` 接受上下文中的 `artifact_id` 和可选的字节偏移量 `offset`（默认 0）。每次最多读取 8 KiB 原始字节，结果在 `content` 中。每段按自己的 `encoding` 解码。有效且不含 NUL 的 UTF-8 文本返回 `utf-8`，其他内容返回标准 `base64`。把 `next_offset` 作为下一次的 `offset`，直到其值为 `null`。空文件返回空文本。偏移量为负数，或非零偏移量达到或超过文件长度时，工具返回错误。
+
+每次读取都复用 HTTP 下载的授权规则。Task 与 Coordination Executor Token 只能在 Claim 有效期间读取绑定 WorkItem 内已提交的托管文件。暂存文件仅允许持有该活跃 Claim 的普通身份读取。Kairos 不代为访问外部 URI。
 
 `upload_artifact` 接受不带 data URI 前缀的标准 Base64，只适合小文件；大文件应通过 `create_artifact` 登记持久外部 URI。
 

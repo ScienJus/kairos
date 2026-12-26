@@ -22,7 +22,7 @@ Omit `ANTHROPIC_BASE_URL` for the default provider. Set it only for a trusted An
 
 Probe checks the executable identity and flags without invoking a model or providing credentials. It cannot verify key validity, quota or model access. Each attempt runs with its own private home, `--bare`, `--restricted`, strict MCP configuration, no interactive permission prompts and no saved session. Managed machine policies may still apply. Use a dedicated OS user for isolation.
 
-Claude Code receives only the Claim-scoped Kairos MCP tools and structured output. It can inspect context, coordinate Blackboard work and upload Artifacts. Built-in file, shell and web tools are disabled. Managed Artifact downloads require a separate authenticated HTTP request. Assign tasks that require those bytes to a capable executor such as Codex. For example, a Claude Code writer can upload text and a Codex checker can verify the bytes in a later Workflow Task.
+Claude Code receives only the Claim-scoped Kairos MCP tools and structured output. It can inspect context, coordinate Blackboard work, read submitted managed files with [`read_artifact`](../../../docs/api-reference.md#mcp-tools) and upload Task deliverables. Built-in file, shell and web tools remain disabled. External URIs require a separately authorized client.
 
 The adapter passes the Executor Token through an MCP header environment reference. It accepts only a successful JSON result containing `structured_output`. The stdout envelope is limited to 4 MiB and the outcome to 1 MiB. Free text never becomes a business result. The Daemon discards stderr and keeps stdout in memory. CLI caches or logs can contain sensitive data under the private run directory.
 
@@ -109,7 +109,7 @@ No process-tree supervisor or cross-process reconnection is provided. Forced or 
 
 ## Verification
 
-Package tests cover child processes, Probe failures, environment separation, atomic Start, cancellation, result validation, process-group stopping, and unique attempt directories. Integration tests use real Core HTTP/MCP and SQLite with simulated CLIs, including a handoff where Claude Code uses only MCP and Codex downloads the submitted Task input over HTTP. They do not call a live model.
+Package tests cover child processes, Probe failures, environment separation, atomic Start, cancellation, result validation, process-group stopping, and unique attempt directories. Integration tests use real Core HTTP/MCP and SQLite with simulated CLIs, including handoffs in both directions. Claude Code reads the submitted Task input over MCP and Codex exercises authenticated HTTP downloads. They do not call a live model.
 
 The Claude Code regressions use a loopback provider and MCP server. They verify authorization, tool scope, structured output, and HTTP 401 and 403 handling without live provider credentials or paid model calls.
 

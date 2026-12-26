@@ -123,12 +123,15 @@ func TestTrustedMCPBlackboardLifecycle(t *testing.T) {
 	wantTools := []string{
 		"accept_blackboard_completion", "add_blackboard_child_task", "add_blackboard_relation", "claim_task", "claim_work_candidate",
 		"create_artifact", "create_blackboard_task", "decompose_blackboard_task", "fail_task", "find_work",
-		"get_task_context", "get_work_item_context", "heartbeat_claim", "heartbeat_coordination_claim", "release_claim", "release_coordination_claim",
+		"get_task_context", "get_work_item_context", "heartbeat_claim", "heartbeat_coordination_claim", "read_artifact", "release_claim", "release_coordination_claim",
 		"skip_blackboard_task", "submit_blackboard_completion", "submit_task", "upload_artifact",
 	}
 	gotTools := make([]string, 0, len(tools.Tools))
 	for _, tool := range tools.Tools {
 		gotTools = append(gotTools, tool.Name)
+		if tool.Name == "read_artifact" && (tool.Annotations == nil || !tool.Annotations.ReadOnlyHint || tool.Annotations.OpenWorldHint == nil || *tool.Annotations.OpenWorldHint) {
+			t.Fatal("read_artifact must be read-only and closed-world")
+		}
 		if tool.Name == "fail_task" {
 			encoded, err := json.Marshal(tool.InputSchema)
 			if err != nil {
@@ -353,6 +356,14 @@ func TestTrustedMCPBlackboardLifecycle(t *testing.T) {
 	if workItemContext.WorkItem.Status != string(domain.WorkItemStatusCompleted) || workItemContext.WorkItem.Result == "" || len(workItemContext.Tasks) != 3 || len(workItemContext.Artifacts) != 1 || workItemContext.Artifacts[0].ID != uploaded.Artifact.ID {
 		t.Fatalf("completed work item context = %+v", workItemContext)
 	}
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "read_artifact", Arguments: readArtifactInput{ArtifactID: uploaded.Artifact.ID}})
+	if err != nil || result.IsError {
+		t.Fatalf("read committed binary via MCP: %v, %v", result, err)
+	}
+	binary, ok := result.StructuredContent.(map[string]any)
+	if !ok || binary["encoding"] != "base64" || binary["content"] != base64.StdEncoding.EncodeToString(artifactContent) || binary["next_offset"] != nil {
+		t.Fatalf("binary content: %v", binary)
+	}
 	storedArtifact, content, err := service.OpenArtifact(ctx, domain.ArtifactID(uploaded.Artifact.ID), identity.Identity{Actor: domain.ActorRef{Kind: domain.ActorAgent, ID: "codex-backend"}, Role: "backend"})
 	if err != nil {
 		t.Fatalf("open uploaded Artifact %q: %v", uploaded.Artifact.ID, err)
@@ -442,7 +453,7 @@ func TestAuthenticatedMCPRequiresBearerAndUsesManagedIdentity(t *testing.T) {
 	coordSession := connectMCP(t, ctx, server.URL, http.Header{"Authorization": {"Bearer " + mcpExecutorToken(1)}})
 	t.Cleanup(func() { _ = coordSession.Close() })
 	assertExecutorInstructions(t, coordSession, coordinationExecutorInstructions)
-	assertMCPTools(t, ctx, coordSession, []string{"get_task_context", "get_work_item_context"})
+	assertMCPTools(t, ctx, coordSession, []string{"get_task_context", "get_work_item_context", "read_artifact"})
 	callTool[workItemContextOutput](t, ctx, coordSession, "get_work_item_context", workItemContextInput{WorkItemID: find.Candidates[0].WorkItem.ID})
 
 	created := callTool[taskOutput](t, ctx, session, "create_blackboard_task", createBlackboardTaskInput{
@@ -460,7 +471,7 @@ func TestAuthenticatedMCPRequiresBearerAndUsesManagedIdentity(t *testing.T) {
 	assertExecutorInstructions(t, taskSession, taskExecutorInstructions)
 	assertMCPTools(t, ctx, taskSession, []string{
 		"add_blackboard_child_task", "add_blackboard_relation", "create_artifact", "create_blackboard_task",
-		"get_task_context", "get_work_item_context", "upload_artifact",
+		"get_task_context", "get_work_item_context", "read_artifact", "upload_artifact",
 	})
 	callTool[taskContextOutput](t, ctx, taskSession, "get_task_context", taskContextInput{TaskID: created.Task.ID})
 

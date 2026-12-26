@@ -135,17 +135,30 @@ func helperMCP(prompt []byte, output string) error {
 			return err
 		}
 	}
+	artifacts := work.Artifacts
+	if os.Getenv("KAIROS_FAKE_ACTION") == "handoff" {
+		if len(taskContext.InputArtifacts) != 1 || len(taskContext.InputArtifacts[0].Artifacts) != 1 {
+			return errors.New("missing upstream Artifact in task inputs")
+		}
+		artifacts = taskContext.InputArtifacts[0].Artifacts
+	}
 	// Only the Codex helper has an output file and direct HTTP access.
 	if output != "" {
-		artifacts := work.Artifacts
-		if os.Getenv("KAIROS_FAKE_ACTION") == "handoff" {
-			if len(taskContext.InputArtifacts) != 1 || len(taskContext.InputArtifacts[0].Artifacts) != 1 {
-				return errors.New("missing upstream Claude Artifact in task inputs")
-			}
-			artifacts = taskContext.InputArtifacts[0].Artifacts
-		}
 		if err := checkCodexHTTP(client, strings.TrimSuffix(endpoint, "/mcp"), artifacts); err != nil {
 			return err
+		}
+	} else {
+		for _, artifact := range artifacts {
+			var chunk struct {
+				Encoding, Content string
+				NextOffset        *int64 `json:"next_offset"`
+			}
+			if err := call("read_artifact", map[string]any{"artifact_id": artifact.ID}, &chunk); err != nil {
+				return err
+			}
+			if chunk.Encoding != "utf-8" || chunk.Content != "managed result" || chunk.NextOffset != nil {
+				return errors.New("incorrect managed Artifact from MCP")
+			}
 		}
 	}
 	outcome := daemon.HarnessOutcome{}
@@ -224,9 +237,14 @@ type testIDs struct{ next atomic.Uint64 }
 func (g *testIDs) NewID() string { return fmt.Sprint("adapter-", g.next.Add(1)) }
 
 func TestProcessAdapterWithCoreHTTPMCPAndArtifacts(t *testing.T) {
-	for _, name := range []string{"blackboard", "workflow", "scheduler", "review", "transition", "decompose", "claude-blackboard", "claude-workflow", "claude-unauthorized", "claude-forbidden", "claude-transition", "claude-review", "claude-decompose"} {
+	for _, name := range []string{"blackboard", "workflow", "scheduler", "review", "transition", "decompose", "claude-blackboard", "claude-workflow", "claude-unauthorized", "claude-forbidden", "claude-transition", "codex-to-claude", "claude-review", "claude-decompose"} {
 		t.Run(name, func(t *testing.T) {
 			scenario, useClaude := strings.CutPrefix(name, "claude-")
+			reverse := name == "codex-to-claude"
+			if reverse {
+				scenario = "transition"
+			}
+			handoff := scenario == "transition" && (useClaude || reverse)
 			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 			defer cancel()
 			repo, err := repository.OpenSQLite(ctx, filepath.Join(t.TempDir(), "core.db"))
@@ -298,11 +316,13 @@ func TestProcessAdapterWithCoreHTTPMCPAndArtifacts(t *testing.T) {
 			}
 			mux := http.NewServeMux()
 			mux.Handle("/mcp", mcpHandler)
-			var claudeActive atomic.Bool
-			claudeActive.Store(useClaude)
+			var claudeDaemonToken atomic.Pointer[string]
+			if useClaude {
+				claudeDaemonToken.Store(&issued.Token)
+			}
 			var downloads atomic.Int32
 			mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if claudeActive.Load() && r.Header.Get("Authorization") != "Bearer "+issued.Token {
+				if token := claudeDaemonToken.Load(); token != nil && r.Header.Get("Authorization") != "Bearer "+*token {
 					t.Error("Claude executor used direct HTTP outside MCP")
 					http.Error(w, "MCP only", http.StatusForbidden)
 					return
@@ -396,11 +416,10 @@ func TestProcessAdapterWithCoreHTTPMCPAndArtifacts(t *testing.T) {
 			}
 			for step := range count {
 				// Exercise the handoff between CLIs under distinct Kairos identities.
-				if useClaude && scenario == "transition" && step == 1 {
+				if handoff && step == 1 {
 					if len(local.runs) != 0 {
-						t.Fatal("Claude run retained after handoff")
+						t.Fatal("upstream run retained after handoff")
 					}
-					claudeActive.Store(false)
 					second, err := identities.CreateIdentity(ctx, domain.ActorRef{Kind: domain.ActorAgent, ID: "checker"}, "backend")
 					if err != nil {
 						t.Fatal(err)
@@ -409,9 +428,16 @@ func TestProcessAdapterWithCoreHTTPMCPAndArtifacts(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					a, _ := fixture(t, "mcp")
-					a.environment = append(a.environment, "KAIROS_FAKE_ACTION=handoff")
-					adapter, local = a, a.localAdapter
+					if reverse {
+						claudeDaemonToken.Store(&second.Token)
+						a, _ := claudeFixture(t, "mcp")
+						adapter, local = a, a.localAdapter
+					} else {
+						claudeDaemonToken.Store(nil)
+						a, _ := fixture(t, "mcp")
+						adapter, local = a, a.localAdapter
+					}
+					local.environment = append(local.environment, "KAIROS_FAKE_ACTION=handoff")
 				}
 				rows, err := client.Discover(ctx, nil, 50, 5*time.Second)
 				if err != nil || len(rows) == 0 {
@@ -436,7 +462,7 @@ func TestProcessAdapterWithCoreHTTPMCPAndArtifacts(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantDownloads := int32(0)
-			if scenario == "transition" {
+			if scenario == "transition" && !reverse {
 				wantDownloads = 1
 			} else if scenario == "blackboard" && !useClaude {
 				wantDownloads = 2
@@ -458,7 +484,7 @@ func TestProcessAdapterWithCoreHTTPMCPAndArtifacts(t *testing.T) {
 					t.Fatal("review intent lost")
 				}
 			case "transition":
-				if useClaude && (len(view.Claims) != 2 || len(view.ActiveClaims) != 0 || view.Claims[0].Executor.ID != "managed" || view.Claims[1].Executor.ID != "checker") {
+				if handoff && (len(view.Claims) != 2 || len(view.ActiveClaims) != 0 || view.Claims[0].Executor.ID != "managed" || view.Claims[1].Executor.ID != "checker") {
 					t.Fatal("unexpected CLI handoff history")
 				}
 				if len(view.Tasks) != 2 || len(view.Artifacts) != 2 || view.WorkItem.Status != domain.WorkItemStatusCompleted {
