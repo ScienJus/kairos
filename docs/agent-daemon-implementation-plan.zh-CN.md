@@ -29,6 +29,12 @@ MVP 不包含 Dispatch 持久化、跨进程重连、外部 supervisor、全局�
 | 4. Codex Adapter | CLI 子进程、受保护环境、MCP 配置、outcome schema 和 workspace 回收。 | macOS 真实模型 smoke，脚本 Harness 覆盖失败与清理。 |
 | 5. 集成与发布 | Workflow/Blackboard 隔离示例、双二进制发布、SBOM/Notices 和 E2E。 | `make daemon-e2e`、发布配置和本地归档验收。 |
 
+## 多 CLI 协作验证
+
+[CLI 适配器](https://github.com/ScienJus/kairos/blob/main/internal/daemon/cliadapter/README.md)共用进程管理与结果校验。macOS 端到端验证中，Claude Code 2.1.358 通过临时本机 Messages 网关使用已登录的 Codex CLI 推理，通过 MCP 上传包含随机算式结果和模型自选单词的托管 Artifact。另一身份的 Codex Daemon 按 Task 的 `input_artifacts` 下载文件并提交 SHA-256。验收时比对了 Core 存储、下载文件与提交摘要。Core 中两个 Task 各有一个已结束的 Claim，WorkItem 已完成。仓库不包含此临时网关，验证未调用 Anthropic 托管模型。
+
+独立的回环测试使用真实 Claude Code 和模拟 Provider 验证了 401、403 错误分类。仓库内的 SQLite 集成测试使用模拟 CLI 验证 Claim 释放、调度暂停和重试。恢复步骤见[适配器指南](https://github.com/ScienJus/kairos/blob/main/internal/daemon/cliadapter/README.md#provider-failures)。
+
 ## 关键验收条件
 
 ### 授权
@@ -52,7 +58,7 @@ MVP 不包含 Dispatch 持久化、跨进程重连、外部 supervisor、全局�
 
 ## 仍需独立验证的范围
 
-- Linux 上的真实 Codex CLI 及更多 Provider/CLI 版本。
+- Linux 上的真实 Codex 与 Claude Code CLI 及更多 Provider/CLI 版本。
 - 不同容器、systemd 和 Kubernetes 部署下的进程清理保证。
 - Provider 配额、登录、网络代理和反向代理 Host 的完整故障矩阵。
 - 实际 Release 发布与升级验证。

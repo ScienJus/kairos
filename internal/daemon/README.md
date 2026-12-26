@@ -1,6 +1,6 @@
 # Agent Daemon scheduler
 
-This package implements the Daemon's continuous Scheduler and single-candidate Dispatch engine. The [Agent Daemon whitepaper](../../docs/whitepapers/agent-daemon.md) owns the product model; this file records the maintainer-facing runtime contract. For deployment, use the [Daemon example](../../examples/daemon/README.md). The local model-backed implementation is documented in the [Codex Adapter guide](codexadapter/README.md).
+This package implements the Daemon's continuous Scheduler and single-candidate Dispatch engine. The [Agent Daemon whitepaper](../../docs/whitepapers/agent-daemon.md) owns the product model; this file records the maintainer-facing runtime contract. For deployment, use the [Daemon example](../../examples/daemon/README.md). The [CLI adapter guide](cliadapter/README.md) covers local Codex and Claude Code execution.
 
 ## Run
 
@@ -15,7 +15,7 @@ make daemon-build
   --slots 1
 ```
 
-`fake-decline` claims real work, returns `candidate_declined`, releases the Claim, and quarantines that candidate generation. The default `unavailable` Adapter fails Probe without claiming work. Use `--adapter codex` only for explicit model-backed execution.
+`fake-decline` claims real work, returns `candidate_declined`, releases the Claim, and quarantines that candidate generation. The default `unavailable` Adapter fails Probe without claiming work. Both `--adapter codex` and `--adapter claude` explicitly enable model-backed execution.
 
 The ordinary Agent Identity Token is read only from `KAIROS_DAEMON_TOKEN`. It stays inside the Core client and is never passed to the Harness. Each claimed Dispatch instead receives a scoped Executor Token. Both release binaries support `--version`; `--help` is the authoritative configuration list.
 
@@ -85,7 +85,7 @@ Adapter behavior:
 - Start errors guarantee that no run remains.
 - Observe errors mean the run state is unknown.
 - Stop success still requires later Observe confirmation.
-- invalid output or runtime failure may retry only after confirmed process exit, up to `MaxAttempts`;
+- invalid output or runtime failure may retry only after confirmed process exit, up to `MaxAttempts`. A confirmed provider-wide rejection ends the current Dispatch without repeating the request. See [provider failures](cliadapter/README.md#provider-failures).
 - an `outcome_ready` run has exited and its typed outcome is frozen before Core mutation.
 
 The engine validates mode-specific outcomes, Role and Tag sets, human-executor constraints, transition data, and history-text byte limits. Graph membership, capacity, and current domain state remain Core checks. Empty request collections are encoded as `[]`.
@@ -122,7 +122,7 @@ Each CLI process registers a Daemon instance and reports health, active Dispatch
 
 Reporter failures use bounded retry and redacted logs. Shutdown reports `stopping`, then attempts one bounded `stopped` report. Batch or body limits can leave events unsent. Exact HTTP contracts and retention rules live in the [API Reference](../../docs/api-reference.md).
 
-JSON logs contain Claim acquisition, Probe results, terminal metadata, duration, and aggregate Scheduler stats. They exclude credentials, raw Adapter errors, model output, Artifact contents, and response bodies.
+JSON logs contain Claim acquisition, Probe results, provider HTTP error codes when available, terminal metadata, duration, and aggregate Scheduler stats. They exclude credentials, raw Adapter errors, model output, Artifact contents, and response bodies.
 
 ## Verification
 

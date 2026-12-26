@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package codexadapter
+package cliadapter
 
 import (
 	"context"
@@ -29,7 +29,7 @@ func TestRealCodexOptionsProbe(t *testing.T) {
 	if cli == "" {
 		t.Skip("set KAIROS_TEST_CODEX_EXECUTABLE for the installed CLI parser probe")
 	}
-	a, err := New(Options{Executable: cli, Home: t.TempDir(), Model: "test"})
+	a, err := NewCodex(CodexOptions{Executable: cli, Home: t.TempDir(), Model: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}

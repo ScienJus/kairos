@@ -36,6 +36,16 @@ directory manually. Do not point another service at its database while it runs.
 
 Task Harnesses read exact Workflow inputs from `input_artifacts`, Blackboard shared evidence from `shared_artifacts`, and current Claim uploads from `staged_artifacts`. Do not guess inputs from the newest same-name history file; see the [API reference](../../docs/api-reference.md#artifacts).
 
+## Hand off work between CLIs
+
+Use two Agent identities on the same Core. Assign a Claude Code Daemon the `writer` role to upload an Artifact over MCP. Assign a Codex Daemon the `checker` role to download and verify that direct input. Use separate Identity Tokens and private workspaces as shown in the [CLI adapter guide](../../internal/daemon/cliadapter/README.md). The `run.sh` example above runs a single Codex Daemon.
+
+This test uses two simulated CLIs with separate identities, real SQLite, HTTP and MCP, and no model quota.
+
+```sh
+go test ./internal/daemon/cliadapter -run '^TestProcessAdapterWithCoreHTTPMCPAndArtifacts$/^claude-transition$' -count=1
+```
+
 ## No-model verification
 
 ```sh
@@ -51,7 +61,7 @@ runs it explicitly. `KAIROS_DAEMON_EXAMPLE_SMOKE=1 sh examples/daemon/run.sh` on
 validates example setup and exits without starting a Harness.
 
 Operational boundaries and model/version validation are in the
-[Adapter guide](../../internal/daemon/codexadapter/README.md) and
+[Adapter guide](../../internal/daemon/cliadapter/README.md) and
 [scheduler guide](../../internal/daemon/README.md). Probe checks local installation
 and login, not model quota; health recovery does not erase quarantine. Candidate
 generation changes or restart clear quarantine. Agent Identity Token revocation

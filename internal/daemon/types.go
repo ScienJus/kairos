@@ -120,6 +120,8 @@ type RunObservation struct {
 	Outcome *HarnessOutcome
 	// SystemFailure pauses new admissions until a successful health probe.
 	SystemFailure bool
+	// ProviderStatus is a provider HTTP error code reported by the CLI, or zero.
+	ProviderStatus int
 }
 
 // SystemError identifies infrastructure failures affecting more than one candidate.

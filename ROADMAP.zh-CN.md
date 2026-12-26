@@ -12,7 +12,7 @@ Kairos 正在积极开发中。本 Roadmap 用于说明方向，不代表交付�
 - SQLite 与 PostgreSQL 持久化；
 - Trusted 与 Authenticated 身份模式；
 - 托管和外部 Artifact；
-- Agent Daemon 连续调度、本地 Codex 集成及隔离的 Workflow/Blackboard 示例；
+- Agent Daemon 连续调度、本地 Codex 与 Claude Code 适配器及隔离的 Workflow/Blackboard 示例；
 - 面向 WorkItem、人工关注、Blackboard Task 层级、Workflow 流程图和 Definition 编辑的 operations console。
 
 ## 近期优先级

@@ -482,6 +482,9 @@ func (a *schedulerAdapter) Start(ctx context.Context, r StartRequest) (RunRef, e
 
 func (a *schedulerAdapter) Observe(ctx context.Context, r RunRef) (RunObservation, error) {
 	observation, err := a.Adapter.Observe(ctx, r)
+	if status := observation.ProviderStatus; status >= 400 && status <= 599 {
+		a.scheduler.options.Logger.Warn("provider_request_failed", "provider_status", status, "system_failure", observation.SystemFailure)
+	}
 	var system *SystemError
 	if errors.As(err, &system) || observation.SystemFailure {
 		a.scheduler.signalSystemFailure()

@@ -12,7 +12,7 @@ Kairos is under active development. This roadmap communicates direction rather t
 - SQLite and PostgreSQL persistence;
 - Trusted and Authenticated identity modes;
 - managed and external Artifacts;
-- continuous Agent Daemon scheduling, local Codex integration, and isolated Workflow/Blackboard examples;
+- continuous Agent Daemon scheduling, local Codex and Claude Code adapters, and isolated Workflow/Blackboard examples;
 - an operations console for WorkItems, attention, Blackboard Task hierarchies, Workflow graphs, and Definition editing.
 
 ## Near-term priorities

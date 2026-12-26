@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package codexadapter
+package cliadapter
 
 import (
 	"context"

@@ -56,7 +56,7 @@ archives:
       - examples/daemon/**
       - examples/review-loop/**
       - internal/daemon/README.md
-      - internal/daemon/codexadapter/README.md
+      - internal/daemon/cliadapter/README.md
       - src: .release/THIRD_PARTY_NOTICES.txt
         strip_parent: true
 

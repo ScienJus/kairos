@@ -13,7 +13,7 @@ daemon-build:
 	go build -o $(BIN_DIR)/kairos-daemon ./cmd/kairos-daemon
 
 daemon-e2e:
-	KAIROS_DAEMON_E2E=1 go test ./internal/daemon/codexadapter -run '^TestDaemonBinaryE2E$$' -count=1 -timeout=180s
+	KAIROS_DAEMON_E2E=1 go test ./internal/daemon/cliadapter -run '^TestDaemonBinaryE2E$$' -count=1 -timeout=180s
 
 daemon-example: build
 	sh examples/daemon/run.sh

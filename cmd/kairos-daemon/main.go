@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/ScienJus/kairos/internal/daemon"
-	"github.com/ScienJus/kairos/internal/daemon/codexadapter"
+	"github.com/ScienJus/kairos/internal/daemon/cliadapter"
 	"github.com/ScienJus/kairos/internal/daemonobs"
 )
 
@@ -41,10 +41,12 @@ func run(ctx context.Context, args []string, getenv func(string) string, out, st
 	flags.SetOutput(stderr)
 	coreURL := flags.String("core-url", "http://localhost:8080", "Kairos Core base URL")
 	mcpURL := flags.String("mcp-url", "", "MCP endpoint (defaults to Core URL + /mcp)")
-	adapter := flags.String("adapter", "unavailable", "unavailable, fake-decline (diagnostics), or codex")
+	adapter := flags.String("adapter", "unavailable", "unavailable, fake-decline (diagnostics), codex, or claude")
 	codexExecutable := flags.String("codex-executable", "codex", "Codex CLI executable (0.146.0 or newer; required execution options are probed)")
 	codexHome := flags.String("codex-home", "", "dedicated authenticated Codex home (required with --adapter=codex)")
 	codexModel := flags.String("codex-model", "", "explicit model for Codex (required with --adapter=codex)")
+	claudeExecutable := flags.String("claude-executable", "claude", "Claude Code CLI executable")
+	claudeModel := flags.String("claude-model", "", "explicit model for Claude Code (requires ANTHROPIC_API_KEY)")
 	tags := flags.String("tags", "", "comma-separated discovery tags")
 	instanceName := flags.String("instance-name", "", "optional Daemon display name (128 UTF-8 bytes max)")
 	flags.StringVar(&options.WorkspaceRoot, "workspace-root", options.WorkspaceRoot, "private per-Dispatch workspace root (retained after exit)")
@@ -73,7 +75,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, out, st
 	if flags.NArg() != 0 {
 		return errors.New("positional arguments are not supported")
 	}
-	if *adapter != "unavailable" && *adapter != "fake-decline" && *adapter != "codex" {
+	if *adapter != "unavailable" && *adapter != "fake-decline" && *adapter != "codex" && *adapter != "claude" {
 		return errors.New("unsupported adapter")
 	}
 	*instanceName = strings.TrimSpace(*instanceName)
@@ -99,11 +101,19 @@ func run(ctx context.Context, args []string, getenv func(string) string, out, st
 	}
 	options.Telemetry = telemetry
 	var harness daemon.Adapter = &diagnosticAdapter{enabled: *adapter == "fake-decline", runs: make(map[string]daemon.Candidate)}
-	if *adapter == "codex" {
-		harness, err = codexadapter.New(codexadapter.Options{Executable: *codexExecutable, Home: *codexHome, Model: *codexModel})
-		if err != nil {
-			return err
-		}
+	switch *adapter {
+	case "codex":
+		harness, err = cliadapter.NewCodex(cliadapter.CodexOptions{Executable: *codexExecutable, Home: *codexHome, Model: *codexModel})
+	case "claude":
+		harness, err = cliadapter.NewClaude(cliadapter.ClaudeOptions{
+			Executable: *claudeExecutable,
+			Model:      *claudeModel,
+			APIKey:     daemon.NewSecret(getenv("ANTHROPIC_API_KEY")),
+			BaseURL:    getenv("ANTHROPIC_BASE_URL"),
+		})
+	}
+	if err != nil {
+		return err
 	}
 	scheduler, err := daemon.NewScheduler(core, harness, options)
 	if err != nil {

@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package codexadapter
+package cliadapter
 
 import (
 	"bytes"
@@ -132,6 +132,10 @@ func TestDaemonBinaryE2E(t *testing.T) {
 	if os.Getenv("KAIROS_DAEMON_E2E") != "1" {
 		t.Skip("set KAIROS_DAEMON_E2E=1; builds/runs isolated binaries, no model calls")
 	}
+	// All services in this suite are on loopback, including those reached by
+	// the example's curl subprocesses. Keep test credentials off host proxies.
+	t.Setenv("NO_PROXY", "localhost,127.0.0.1,::1")
+	t.Setenv("no_proxy", "localhost,127.0.0.1,::1")
 	root, err := filepath.Abs("../../..")
 	if err != nil {
 		t.Fatal(err)
