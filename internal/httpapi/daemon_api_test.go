@@ -69,6 +69,15 @@ func TestDaemonObservationHTTPContract(t *testing.T) {
 	if data, ok := list["data"].([]any); !ok || len(data) != 0 {
 		t.Fatalf("empty daemon list = %v", list["data"])
 	}
+	emptySummary, ok := list["summary"].(map[string]any)
+	if !ok || len(emptySummary) != 8 {
+		t.Fatalf("missing summary: %v", list)
+	}
+	for _, key := range []string{"total", "reporting", "paused", "stale", "stopped", "incidents", "active_count", "slots"} {
+		if emptySummary[key] != float64(0) {
+			t.Fatalf("empty %s count: %v", key, emptySummary)
+		}
+	}
 	registration := daemonobs.Registration{ID: id, Name: "  laptop  ", ProcessStartedAt: time.Now().UTC().Add(-time.Minute), DaemonVersion: "dev", Adapter: "codex", Slots: 2, Tags: []string{}}
 	call("POST", "/api/v1/daemon-instances", "human", "operator", registration, 403)
 	created := call("POST", "/api/v1/daemon-instances", "agent", "agent-a", registration, 201)["data"].(map[string]any)
@@ -168,5 +177,26 @@ func TestDaemonObservationHTTPContract(t *testing.T) {
 	last = get("/events?dispatch_id=dispatch-a&cursor="+cursor, 200)
 	if len(last["data"].([]any)) != 1 || last["next_cursor"] != nil {
 		t.Fatalf("events=%v", last)
+	}
+
+	const root = "/api/v1/daemon-instances"
+	call("GET", root+"?status=invalid", "human", "operator", nil, 400)
+	call("GET", root+"?status=incidents", "agent", "agent-a", nil, 403)
+	registration.ID = "77777777-0000-0000-0000-000000000007"
+	call("POST", root, "agent", "agent-a", registration, 201)
+	page = call("GET", root+"?limit=1&status=reporting", "human", "operator", nil, 200)
+	cursor = page["next_cursor"].(string)
+	counts := page["summary"].(map[string]any)
+	if counts["total"] != float64(2) || counts["reporting"] != float64(2) || counts["slots"] != float64(4) || counts["incidents"] != float64(1) {
+		t.Fatalf("counts must describe both instances: %v", counts)
+	}
+	call("GET", root+"?status=paused&cursor="+cursor, "human", "operator", nil, 400)
+	last = call("GET", root+"?status=reporting&cursor="+cursor, "human", "operator", nil, 200)
+	if last["next_cursor"] != nil || len(last["data"].([]any)) != 1 || last["summary"].(map[string]any)["reporting"] != float64(2) {
+		t.Fatalf("last page lost global counts: %v", last)
+	}
+	noMatches := call("GET", root+"?status=stopped", "human", "operator", nil, 200)
+	if rows, ok := noMatches["data"].([]any); !ok || len(rows) != 0 || noMatches["summary"].(map[string]any)["total"] != float64(2) || noMatches["next_cursor"] != nil {
+		t.Fatalf("filtered empty page: %v", noMatches)
 	}
 }

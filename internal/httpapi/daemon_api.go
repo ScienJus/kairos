@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/ScienJus/kairos/internal/application"
 	"github.com/ScienJus/kairos/internal/daemonobs"
@@ -99,7 +98,12 @@ func (h *Handler) listDaemonInstances(writer http.ResponseWriter, request *http.
 		writeError(writer, fmt.Errorf("%w: invalid sort", application.ErrInvalidCommand))
 		return
 	}
-	kind := fmt.Sprintf("daemon_instances:%x", sha256.Sum256([]byte(query.Get("agent_id")+"\x00"+query.Get("include_history")+"\x00"+sort)))
+	status := query.Get("status")
+	key := query.Get("agent_id") + "\x00" + query.Get("include_history") + "\x00" + sort
+	if status != "" && status != "all" {
+		key += "\x00" + status
+	}
+	kind := fmt.Sprintf("daemon_instances:%x", sha256.Sum256([]byte(key)))
 	page, err := parsePageRequest(request, kind, func(value daemonobs.InstanceCursor) bool {
 		return !value.LastReportAt.IsZero() && value.ID != "" && value.Priority >= 0 && value.Priority <= 3
 	})
@@ -115,7 +119,8 @@ func (h *Handler) listDaemonInstances(writer http.ResponseWriter, request *http.
 			return
 		}
 	}
-	values, err := h.daemonObs.List(request.Context(), daemonobs.ListFilter{
+	result, err := h.daemonObs.List(request.Context(), daemonobs.ListFilter{
+		Status:  status,
 		AgentID: strings.TrimSpace(request.URL.Query().Get("agent_id")), IncludeHistory: includeHistory,
 		Limit: page.Limit, Before: page.After, Attention: sort == "attention",
 	})
@@ -124,9 +129,10 @@ func (h *Handler) listDaemonInstances(writer http.ResponseWriter, request *http.
 		return
 	}
 	var next *string
-	if len(values) > page.Limit {
-		values = values[:page.Limit]
-		cursor := daemonobs.InstanceCursor{Priority: values[len(values)-1].Priority, LastReportAt: values[len(values)-1].LastReportAt, ID: values[len(values)-1].ID}
+	if len(result.Data) > page.Limit {
+		result.Data = result.Data[:page.Limit]
+		last := result.Data[page.Limit-1]
+		cursor := daemonobs.InstanceCursor{Priority: last.Priority, LastReportAt: last.LastReportAt, ID: last.ID}
 		encoded, err := encodeCursor(kind, cursor)
 		if err != nil {
 			writeError(writer, err)
@@ -134,16 +140,11 @@ func (h *Handler) listDaemonInstances(writer http.ResponseWriter, request *http.
 		}
 		next = &encoded
 	}
-	asOf := time.Now().UTC().Truncate(time.Microsecond)
-	if len(values) > 0 {
-		asOf = values[0].AsOf
-	}
 	writer.Header().Set("Cache-Control", "no-store")
 	writeJSON(writer, http.StatusOK, struct {
-		Data       []daemonobs.Overview `json:"data"`
-		NextCursor *string              `json:"next_cursor"`
-		AsOf       time.Time            `json:"as_of"`
-	}{Data: values, NextCursor: next, AsOf: asOf})
+		daemonobs.OverviewPage
+		NextCursor *string `json:"next_cursor"`
+	}{OverviewPage: result, NextCursor: next})
 }
 
 func (h *Handler) listDaemonEvents(writer http.ResponseWriter, request *http.Request) {

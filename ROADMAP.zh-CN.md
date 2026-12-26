@@ -21,7 +21,7 @@ Kairos 正在积极开发中。本 Roadmap 用于说明方向，不代表交付�
 2. **Agent Daemon 加固**：扩展实际 CLI/平台及 Provider 故障验证，同时保持 Kairos 与模型及沙箱管理解耦。详见[实现与验收记录](docs/agent-daemon-implementation-plan.zh-CN.md)。
 3. **运营流程**：完成剩余控制台操作，改善失败恢复的可见性，并提供实用的备份恢复指南。
 4. **集成示例**：已有可复用的 [Writer/Checker 修订循环示例](examples/review-loop/README.zh-CN.md)；后续扩展更多真实场景与 Blackboard 模板。
-5. **可观测性**：控制台已支持实例总览、调度历史和按 Agent 汇总的健康趋势。后续探索可配置的遥测参数，保持调度独立于观测。见 [Daemon 平台可观测性详细设计](docs/daemon-observability-design.zh-CN.md)。
+5. **可观测性**：控制台已支持全量统计、状态筛选、调度历史和按 Agent 汇总的健康趋势。后续探索可配置的遥测参数，保持调度独立于观测。见 [Daemon 平台可观测性详细设计](docs/daemon-observability-design.zh-CN.md)。
 
 ## 后续探索
 

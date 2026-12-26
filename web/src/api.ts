@@ -1,4 +1,4 @@
-import type { Artifact, AuthenticationConfig, BlackboardTaskDecomposition, Claim, CreateDefinitionInput, CreateWorkflowDefinitionInput, CreateWorkItemInput, DaemonEvent, DaemonInstance, DaemonOverview, DaemonRun, DaemonScope, DaemonWindow, DaemonHealthReport, DecomposeTaskInput, Definition, FailTaskInput, HumanAttentionItem, Identity, ReviewDecisionInput, Submission, SubmitTaskInput, Task, TaskDetailView, TaskDraftInput, TaskExecutionContext, WorkflowDefinition, WorkItem, WorkItemContext } from './types'
+import type { Artifact, AuthenticationConfig, BlackboardTaskDecomposition, Claim, CreateDefinitionInput, CreateWorkflowDefinitionInput, CreateWorkItemInput, DaemonEvent, DaemonInstance, DaemonOverview, DaemonRun, DaemonScope, DaemonStatusFilter, DaemonSummary, DaemonWindow, DaemonHealthReport, DecomposeTaskInput, Definition, FailTaskInput, HumanAttentionItem, Identity, ReviewDecisionInput, Submission, SubmitTaskInput, Task, TaskDetailView, TaskDraftInput, TaskExecutionContext, WorkflowDefinition, WorkItem, WorkItemContext } from './types'
 import { readArtifactPreview } from './artifactText'
 
 const identityKey = 'kairos-console-identity'
@@ -69,6 +69,7 @@ export interface Page<T> {
 }
 
 export interface DaemonPage extends Page<DaemonOverview> {
+  summary: DaemonSummary
   as_of: string
 }
 
@@ -165,7 +166,7 @@ export const api = {
     return body.data
   },
   getSession: (identity?: Identity) => request<Identity>('/api/v1/session', identity, { cache: 'no-store' }),
-  listDaemons: (identity: Identity, cursor?: string, includeHistory = false) => requestJSON<DaemonPage>(pagePath('/api/v1/daemon-instances', cursor, { sort: 'attention', include_history: String(includeHistory) }), identity),
+  listDaemons: (identity: Identity, cursor?: string, includeHistory = false, status: DaemonStatusFilter = 'all') => requestJSON<DaemonPage>(pagePath('/api/v1/daemon-instances', cursor, { sort: 'attention', include_history: String(includeHistory), status }), identity),
   getDaemon: (identity: Identity, id: string) => request<DaemonInstance>(`/api/v1/daemon-instances/${encodeURIComponent(id)}`, identity, { cache: 'no-store' }),
   listDaemonEvents: (identity: Identity, id: string, cursor?: string, dispatchID?: string) =>
     requestPage<DaemonEvent>(`/api/v1/daemon-instances/${encodeURIComponent(id)}/events`, identity, cursor, { dispatch_id: dispatchID }),

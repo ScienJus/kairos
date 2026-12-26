@@ -21,7 +21,7 @@ Kairos is under active development. This roadmap communicates direction rather t
 2. **Agent Daemon hardening**: expand actual CLI/platform and provider-failure validation, while keeping Kairos independent of model and sandbox management. See the [implementation and acceptance record (Chinese)](docs/agent-daemon-implementation-plan.zh-CN.md).
 3. **Operational workflows**: complete the remaining console actions, improve failure recovery visibility, and add practical backup and restore guidance.
 4. **Integration examples**: a reusable [Writer/Checker revision-loop example](examples/review-loop/README.md) is available; expand to additional real workloads and Blackboard templates.
-5. **Observability**: the console shows instances, dispatch history and per-Agent health trends. Explore configurable reporting while keeping coordination independent of telemetry. See the [Daemon platform observability design (Chinese)](docs/daemon-observability-design.zh-CN.md).
+5. **Observability**: the console shows fleet counts, status filters, dispatch history and per-Agent health trends. Explore configurable reporting while keeping coordination independent of telemetry. See the [Daemon platform observability design (Chinese)](docs/daemon-observability-design.zh-CN.md).
 
 ## Later exploration
 

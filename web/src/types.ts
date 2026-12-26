@@ -30,6 +30,17 @@ export interface DaemonEvent {
 export type DaemonScope = 'instance' | 'agent'
 export type DaemonWindow = '24h' | '7d'
 interface DaemonTitles { work_item_title: string | null; task_title: string | null }
+export type DaemonStatusFilter = 'all' | 'reporting' | 'paused' | 'stale' | 'incidents' | 'stopped'
+export interface DaemonSummary {
+  total: number
+  reporting: number
+  paused: number
+  stale: number
+  incidents: number
+  stopped: number
+  active_count: number
+  slots: number
+}
 export interface DaemonOverview extends DaemonInstance { dispatches_24h: number; incidents_24h: number }
 export interface DaemonRun extends DaemonTitles {
   instance_id: string
