@@ -21,7 +21,7 @@ Set `KAIROS_POSTGRES_DSN` to use PostgreSQL; it takes precedence over `KAIROS_SQ
 | `KAIROS_AGENT_CLAIM_LEASE` | `5m` | Default Agent Claim lease |
 | `KAIROS_ARTIFACT_DIR` | `artifacts` | Managed Artifact root |
 | `KAIROS_ARTIFACT_MAX_UPLOAD_BYTES` | `16777216` | HTTP/MCP upload limit |
-| `KAIROS_ARTIFACT_GC_RETENTION` | `24h` | Retention for unsubmitted Artifacts and idempotency records |
+| `KAIROS_ARTIFACT_GC_RETENTION` | `24h` | Retention for unreferenced files, expired staged deliverables and upload records |
 | `KAIROS_ARTIFACT_GC_INTERVAL` | `15m` | Artifact GC interval |
 | `KAIROS_HTTP_READ_TIMEOUT` | `60s` | Total request-read time |
 | `KAIROS_HTTP_WRITE_TIMEOUT` | `120s` | Shared deadline for body read, handler, and response |
@@ -135,13 +135,14 @@ A recovery entry carries the most recently updated unreplaced Failed Task when a
 
 Definition IDs use lowercase ASCII letters, digits, and hyphens. Omit `base_version` to create an ID; appending requires the current base and conflicts on stale input. Versions are immutable.
 
-WorkItem creation submits Definition ID and mode. The server binds the latest version transactionally. Workflow instantiates initial Tasks; Blackboard may begin empty.
+Specify `definition_id` and `mode` when creating a WorkItem. Kairos binds the latest Definition version. A Workflow starts with its initial Tasks. A Blackboard can start empty. Both modes accept [files and links](#artifacts).
 
 ### Workflow Recovery
 
-`continue` keeps the WorkItem, successful branches, joins, and Reviews, then creates replacements for current failed or interrupted work. `start-over` creates a new WorkItem from the same Definition version and original intent and retains a source reference.
+- **Continue** (`continue`) keeps the WorkItem, input IDs, successful branches, join progress and Reviews. Kairos creates replacements for failed or interrupted Tasks.
+- **Start over** (`start-over`) creates a WorkItem with the original goal and Definition version. The same files and links receive new IDs. The new WorkItem links to its source, where previous Task deliverables and Reviews remain.
 
-Neither revives Claims, replays an arbitrary stage, or copies Task outputs, Reviews, or external side effects. Humans must describe external outcomes the new executor needs. Recovery is a WorkItem operation; there is no separate Task retry-management API.
+Both operations apply to the whole WorkItem. Executors must claim the new Tasks. You cannot restart at an arbitrary step. Recovery leaves external changes in place. Include links to any existing PRs or documents the next executor should reuse.
 
 ### Blackboard Completion
 
@@ -163,27 +164,52 @@ Agents create a Coordination Claim before handling `empty_blackboard`, `blackboa
 
 ### Artifacts
 
-**WorkItem inputs.** `POST /work-items` accepts up to 64 optional `inputs` with distinct, nonblank names after trimming. Use JSON for references such as `"inputs":[{"name":"spec","uri":"https://example.org/spec"}]`. External URIs must be absolute and cannot use the managed scheme. Kairos stores the reference only.
+#### Attach files and links at creation
 
-For files, use multipart with one `work_item` text field containing the same JSON and one uniquely named file part per `file` reference. Include `Idempotency-Key` and retry with the same metadata and bytes. Changed bytes conflict even with the same filename. The combined file limit is `KAIROS_ARTIFACT_MAX_UPLOAD_BYTES` (default 16 MiB), plus 1 MiB for multipart overhead. The JSON limit is 1 MiB. Kairos validates the WorkItem and its Definition before writing managed files. The WorkItem, its inputs and start Tasks become visible together.
+List materials in `inputs` on `POST /work-items`. Each entry needs a `name` and exactly one of `uri` or `file`. Names must be nonblank and unique within the WorkItem after trimming whitespace. You cannot add, remove or replace inputs later.
+
+- **Links** can be sent as JSON. Use an absolute `uri`. Managed schemes such as `kairos://` are reserved for uploads. Kairos stores only the external address.
+- **File uploads** require `multipart/form-data`. Send the creation JSON in the `work_item` text field and each file in a separate field. Set `file` to the corresponding field name. You can include links in the same request.
+
+This example assumes a Blackboard Definition with ID `demo` and a local `brief.md`. Set `KAIROS_URL` to the server URL and `TOKEN` to an Identity Token. Here `source` is the form field and `brief` is the name executors see.
 
 ```sh
-curl "$KAIROS_URL/api/v1/work-items" -H "Authorization: Bearer $TOKEN" \
-  -H "Idempotency-Key: brief-01" -F 'source=@brief.md' \
-  --form-string 'work_item={"definition_id":"demo","mode":"blackboard","title":"Review","goal":"Check evidence","inputs":[{"name":"brief","file":"source"},{"name":"spec","uri":"https://example.org/spec"}]}'
+curl --fail-with-body "$KAIROS_URL/api/v1/work-items" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Idempotency-Key: report-001" \
+  -F 'source=@brief.md' \
+  --form-string 'work_item={
+    "definition_id": "demo",
+    "mode": "blackboard",
+    "title": "Write a report",
+    "goal": "Draft the report from the brief and check it against the style guide.",
+    "inputs": [
+      {"name": "brief", "file": "source"},
+      {"name": "style", "uri": "https://example.org/style"}
+    ]
+  }'
 ```
 
-Both context endpoints and MCP context tools return `work_item.inputs` as an array of `{id,name,uri}` or `[]`. Use the ID with `GET /artifacts/{id}/content` or `read_artifact`. Retry and Continue preserve IDs. Start over creates new IDs pointing to the same URIs. Originals are excluded from submission history and cannot be submitted. See the [Artifact model](whitepapers/09-artifacts.md#workitem-inputs).
+Uploads require an `Idempotency-Key`. If you lose the response, repeat the same request. Changing parameters or file contents under the same key returns `409`. Kairos validates the WorkItem and Definition before writing files. The WorkItem, inputs and initial Tasks become visible together.
 
-**Task deliverables.**
+#### Find materials in context
 
-HTTP `GET /tasks/{id}/context` and MCP `get_task_context` expose `staged_artifacts`, `input_artifacts`, and `shared_artifacts`, replacing the former flat `artifacts` field. Staged artifacts are unsubmitted artifacts of the caller-owned Active Claim. Task Executor Credentials can also read their bound Claim's staged metadata; their content downloads still require submission. Input/shared lists are grouped by Submission with `task_id`, `submission_id`, `submitted_at`, `review_status`, and `artifacts`. Review status is `none` (no Review requested), `pending`, `approved`, or `rejected`. Workflow populates direct inputs only; Blackboard populates shared history only. Empty collections are `[]`. See the [Artifact model](whitepapers/09-artifacts.md#what-later-collaborators-can-see) for historical visibility versus input selection. WorkItem Context and artifact listing retain complete submitted history; viewer Task Detail still exposes `artifacts`.
+Both WorkItem context (`GET /work-items/{id}/context`, `get_work_item_context`) and Task context (`GET /tasks/{id}/context`, `get_task_context`) include `work_item.inputs`. Each entry has an `id`, `name` and `uri`. All collections below return `[]` when empty.
 
-Workflow Task Definitions may require named Artifacts. An executor registers an absolute external URI or uploads to the single managed Store, then submits the staged IDs. Staged Artifacts belong to one Claim; submitted Artifacts are visible across the WorkItem.
+| Material | Field | Where to look |
+| --- | --- | --- |
+| The brief and style guide attached at creation | `work_item.inputs` | Both contexts |
+| Direct upstream Submissions for this Task, such as the writer's draft | `input_artifacts` | Workflow Task context |
+| All submitted files and links, including pending and rejected revisions | `shared_artifacts` | Blackboard Task context |
+| Deliverables staged under the current Claim | `staged_artifacts` | The current executor's Task context |
 
-Managed uploads use stable `kairos://` URIs, SHA-256 digests, and a recoverable register-before-write flow. GC removes unreferenced blobs, expired staged Task Artifacts, pending uploads, and expired idempotency records; submitted Artifacts remain. Large files should use durable external storage and URI registration.
+`input_artifacts` and `shared_artifacts` group files by Submission. Each group includes `task_id`, `submission_id`, `submitted_at`, `review_status` and `artifacts`. Review status is `none` (no Review requested), `pending`, `approved` or `rejected`. For all submitted versions, see `artifacts` in WorkItem context or call `GET /work-items/{id}/artifacts`. Task Detail lists only that Task's submitted Artifacts. See the [Artifact model](whitepapers/09-artifacts.md#what-later-collaborators-can-see).
 
-The console previews managed UTF-8 text up to 256 KiB on demand in WorkItem inputs and Task and WorkItem artifact history, with rendered Markdown (including tables and task lists) and exact source views. It uses the existing authenticated content endpoint and cancels the read when the preview closes or exceeds the byte limit. This is a browser preview limit, not a new upload or download limit. Oversized or non-text files remain downloadable; external URI Artifacts remain links. Preview rendering omits raw HTML and images and enables only absolute HTTP(S) links.
+#### Read files and submit deliverables
+
+Use a managed file's `id` in `GET /artifacts/{id}/content` or pass it as `artifact_id` to the MCP tool [`read_artifact`](#mcp-tools). Open external links separately. The console previews UTF-8 text up to 256 KiB as Markdown or source. It skips raw HTML and images and enables only absolute HTTP(S) links. Other managed files remain downloadable.
+
+To deliver work, upload a file or register an external URI under your active Claim. Pass the staged IDs in `submit_task.artifact_ids`. Check `expected_artifacts` for required Workflow deliverables. WorkItem input IDs cannot be submitted.
 
 ## Key Limits
 
@@ -195,6 +221,7 @@ The table helps operational planning. OpenAPI and server validation remain autho
 | Workflow node instances | Default 100 per node and WorkItem; configurable to 500 |
 | Blackboard WorkItem | 1,000 Tasks; 10,000 Relations |
 | Claim history | 128 Coordination Claims per WorkItem; 128 Claims per Task |
+| WorkItem inputs | 64 entries. Combined uploads default to 16 MiB, configured by `KAIROS_ARTIFACT_MAX_UPLOAD_BYTES`. JSON is limited to 1 MiB. The full multipart request may use the file budget plus 1 MiB |
 | Task-associated history | 64 each of Submissions, Reviews, ordinary Failures, Transition Decisions, and Artifacts |
 | Historical text field | 32 KiB UTF-8 |
 | `find_work` | Default 5 and maximum 50 per candidate kind |
@@ -242,7 +269,7 @@ Resource-creating tools require `operation_id`: `claim_task`, `claim_work_candid
 
 `read_artifact` takes an `artifact_id` from context and an optional zero-based byte `offset` (default 0). Each call returns up to 8 KiB of source bytes in `content`. Check `encoding` on each chunk. Valid UTF-8 without NUL uses `utf-8`, other chunks use standard `base64`. Decode each chunk separately. Pass `next_offset` as the next `offset` until it is `null`. An empty file returns empty text. Negative offsets and nonzero offsets at or beyond EOF are errors.
 
-Each call uses the HTTP download authorization rules. Task and Coordination Executor Tokens can read managed originals and submitted files in their bound WorkItem during an active Claim. Only the ordinary identity owning an active Claim can read its staged files. Kairos never fetches external URIs.
+MCP and HTTP enforce the same download permissions. While a Claim is active, both Task and Coordination Executor Tokens can read managed inputs and submitted files in the bound WorkItem. A Task Executor Token also exposes its Claim's staged metadata. Downloading staged files requires the ordinary identity that owns the Claim.
 
 `upload_artifact` accepts standard Base64 without a data-URI prefix and is intended for small files. Register a durable external URI with `create_artifact` for large content.
 

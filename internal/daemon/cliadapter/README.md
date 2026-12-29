@@ -22,7 +22,7 @@ Omit `ANTHROPIC_BASE_URL` for the default provider. Set it only for a trusted An
 
 Probe checks the executable identity and flags without invoking a model or providing credentials. It cannot verify key validity, quota or model access. Each attempt runs with its own private home, `--bare`, `--restricted`, strict MCP configuration, no interactive permission prompts and no saved session. Managed machine policies may still apply. Use a dedicated OS user for isolation.
 
-Claude Code receives only the Claim-scoped Kairos MCP tools and structured output. It can inspect context, coordinate Blackboard work, read managed WorkItem inputs and submitted files with [`read_artifact`](../../../docs/api-reference.md#mcp-tools) and upload Task deliverables. Built-in file, shell and web tools remain disabled. External URIs require a separately authorized client.
+Claude Code can use the Kairos MCP tools available to its Claim and return structured output. It can inspect context, plan Blackboard Tasks, read managed inputs and submitted files with [`read_artifact`](../../../docs/api-reference.md#mcp-tools), and upload deliverables. Built-in file, shell and web tools remain disabled. External links require a separately authorized client.
 
 The adapter passes the Executor Token through an MCP header environment reference. It accepts only a successful JSON result containing `structured_output`. The stdout envelope is limited to 4 MiB and the outcome to 1 MiB. Free text never becomes a business result. The Daemon discards stderr and keeps stdout in memory. CLI caches or logs can contain sensitive data under the private run directory.
 
@@ -65,7 +65,7 @@ Probe does not validate provider quota, model availability, network reachability
 
 ### Codex execution boundary
 
-Every Start creates a private `run-*` directory beneath the Dispatch workspace and writes a candidate-specific output schema. A short prompt supplies the execution identity and outcome convention; the scoped MCP server supplies work context and operations. No separate managed Skill is installed. Task context exposes original `work_item.inputs`, exact Workflow `input_artifacts`, Blackboard `shared_artifacts`, and current Claim `staged_artifacts`; the WorkItem artifact collection remains history. Artifact metadata is separate from authenticated content downloads.
+Every Start creates a private `run-*` directory beneath the Dispatch workspace and writes a candidate-specific output schema. A short prompt supplies the execution identity and outcome convention; the scoped MCP server supplies work context and operations. No separate managed Skill is installed. See [Artifact fields](../../../docs/api-reference.md#artifacts) for where to find WorkItem inputs and Task deliverables. Use `read_artifact` to fetch managed files by ID.
 
 Codex runs non-interactively with:
 
