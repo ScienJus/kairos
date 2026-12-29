@@ -21,7 +21,7 @@ go run ./cmd/kairos-server
 | `KAIROS_AGENT_CLAIM_LEASE` | `5m` | Agent Claim 默认 lease |
 | `KAIROS_ARTIFACT_DIR` | `artifacts` | 托管 Artifact 根目录 |
 | `KAIROS_ARTIFACT_MAX_UPLOAD_BYTES` | `16777216` | HTTP/MCP 上传内容上限 |
-| `KAIROS_ARTIFACT_GC_RETENTION` | `24h` | 清理无引用文件、过期暂存产物和上传记录前的保留时间 |
+| `KAIROS_ARTIFACT_GC_RETENTION` | `24h` | 未提交 Artifact 与幂等记录保留时间 |
 | `KAIROS_ARTIFACT_GC_INTERVAL` | `15m` | Artifact GC 间隔 |
 | `KAIROS_HTTP_READ_TIMEOUT` | `60s` | 读取完整请求的总时间 |
 | `KAIROS_HTTP_WRITE_TIMEOUT` | `120s` | 请求体、Handler 和响应共享的绝对 write deadline |
@@ -135,14 +135,13 @@ Actor ID 必须包含非空白字符，且不能等于 `.` 或 `..`。允许 Uni
 
 Definition ID 只允许小写 ASCII 字母、数字和连字符。创建 ID 时省略 `base_version`；追加版本必须提供当前基线，过期基线返回冲突。Definition 版本不可变。
 
-创建工作项时，用 `definition_id` 和 `mode` 指定协作方案。Kairos 自动绑定该方案的最新版本。Workflow 会创建起始任务，Blackboard 可以从空白看板开始。两种模式都可以[附上文件或链接](#artifact)。
+创建 WorkItem 时用 Definition ID 和 mode 指定协作方案，服务端在事务中绑定最新版本。Workflow 实例化起始 Task；Blackboard 可从空图开始。
 
 ### Workflow 恢复
 
-- **继续执行**（`continue`）保留原工作项、输入 ID、已完成的分支、汇合进度和审核记录。Kairos 为失败或中断的任务创建替代任务。
-- **从头执行**（`start-over`）按原目标和同一版本的协作方案创建新工作项。新工作项会引用原工作项，复用相同的文件和链接，并为它们分配新 ID。已有的任务产物和审核记录留在原工作项中。
+`continue` 保留原 WorkItem、成功分支、汇合和审核，并为当前失败/中断工作创建替代 Task。`start-over` 使用同一 Definition 版本、原始目标和原始输入创建新 WorkItem，并保留来源引用。
 
-这两个操作都作用于整个工作项，不能指定从任意步骤重跑。执行者需要重新领取任务。恢复操作不会撤销外部系统中的变更。如果新任务需要沿用已有的 PR 或文档，请在恢复说明中附上链接。
+两者都不复活旧 Claim、不回放任意阶段、不自动复制旧任务产物、Review 或外部副作用。Human 应在说明中写明新执行者需要的外部成果。恢复是 WorkItem 操作，没有独立 Task 重试管理接口。
 
 ### Blackboard 完成
 
@@ -164,12 +163,11 @@ Agent 在处理 `empty_blackboard`、`blackboard_completion` 或 `work_item_acce
 
 ### Artifact
 
-#### 创建工作项时附上材料
+#### WorkItem 原始输入
 
-创建工作项时，可在 `POST /work-items` 的 `inputs` 数组里附上材料。每项都要填 `name`，再从 `uri` 和 `file` 中选一个。名称去掉首尾空白后必须非空，在工作项内不能重复。创建后无法增删或替换输入。
+创建工作项时，`POST /work-items` 的 `inputs` 最多可包含 64 份材料。每项需要一个 `name`，去除首尾空白后必须非空且唯一。只提供链接时可用 JSON。`uri` 必须是绝对地址，不能使用 `kairos://` 等托管协议。Kairos 只保存地址。
 
-- **只提供链接**时，用 JSON 提交请求。`uri` 必须是绝对地址，不能使用 `kairos://` 等托管协议。Kairos 只保存地址。
-- **上传文件**时，使用 `multipart/form-data`。把创建请求的 JSON 放在 `work_item` 文本字段里，每个文件单独占一个表单字段。`file` 填写对应的字段名。同一请求中也可以带链接。
+上传文件时使用 `multipart/form-data`。把创建请求的 JSON 放在 `work_item` 文本字段里，每个文件各占一个表单字段。每项输入在 `file`（文件字段名）和 `uri` 之间选一个，同一请求可以混用文件和链接。
 
 下面的例子假设已有 ID 为 `demo` 的 Blackboard 和本地文件 `brief.md`。将 `KAIROS_URL` 设为服务地址，`TOKEN` 设为身份令牌。这里的 `source` 是表单字段名，`brief` 是执行者看到的材料名称。
 
@@ -179,10 +177,8 @@ curl --fail-with-body "$KAIROS_URL/api/v1/work-items" \
   -H "Idempotency-Key: report-001" \
   -F 'source=@brief.md' \
   --form-string 'work_item={
-    "definition_id": "demo",
-    "mode": "blackboard",
-    "title": "撰写报告",
-    "goal": "根据需求说明撰写报告，按写作指南校对。",
+    "definition_id": "demo", "mode": "blackboard",
+    "title": "撰写报告", "goal": "根据需求说明和写作指南撰写报告。",
     "inputs": [
       {"name": "brief", "file": "source"},
       {"name": "style", "uri": "https://example.org/style"}
@@ -190,26 +186,19 @@ curl --fail-with-body "$KAIROS_URL/api/v1/work-items" \
   }'
 ```
 
-上传文件时必须提供 `Idempotency-Key`。如果没收到响应，原样重试即可。更换文件内容或请求参数时要换一个键，否则返回 `409`。Kairos 先校验工作项和协作方案，再写入文件。工作项、输入和起始任务会一起对外可见。
+上传文件必须提供 `Idempotency-Key`。原样重试会返回同一工作项，沿用旧键更改参数或文件内容会返回 `409`。文件总大小受 `KAIROS_ARTIFACT_MAX_UPLOAD_BYTES` 限制（默认 16 MiB）。JSON 最多 1 MiB，整个请求最多为文件总额度加 1 MiB。工作项、输入和起始任务一起生效。
 
-#### 在上下文中查找材料
+HTTP 和 MCP 的工作项及任务上下文都在 `work_item.inputs` 中返回 `{id, name, uri}` 列表，无输入时为 `[]`。托管文件可按 ID 通过 `GET /artifacts/{id}/content` 或 `read_artifact` 读取。原始输入不能作为任务产物提交，也不计入提交历史。重试和恢复时的 ID 规则见 [Artifact 模型](whitepapers/09-artifacts.zh-CN.md#workitem-原始输入)。
 
-工作项上下文（`GET /work-items/{id}/context`、`get_work_item_context`）和任务上下文（`GET /tasks/{id}/context`、`get_task_context`）都包含 `work_item.inputs`。每项返回 `id`、`name` 和 `uri`。下表各字段没有内容时均为 `[]`。
+#### 任务产物
 
-| 要找的材料 | 字段 | 在哪里查 |
-| --- | --- | --- |
-| 创建时附上的需求说明和写作指南 | `work_item.inputs` | 两种上下文 |
-| 本次任务直接依赖的上游提交，如写作任务交付的初稿 | `input_artifacts` | Workflow 任务上下文 |
-| 所有任务已提交的产物，包括待审核和已驳回的版本 | `shared_artifacts` | Blackboard 任务上下文 |
-| 当前 Claim 已登记、尚未提交的产物 | `staged_artifacts` | 当前执行者的任务上下文 |
+HTTP `GET /tasks/{id}/context` 与 MCP `get_task_context` 使用 `staged_artifacts`、`input_artifacts`、`shared_artifacts`，替代旧的扁平 `artifacts` 字段。暂存列表只包含当前执行者拥有的 Active Claim 的未提交产物，Task Executor Credential 也可读取其绑定 Claim 的暂存元数据（任务产物提交后才能用该凭据下载）；输入与共享列表按 Submission 分组，包含 `task_id`、`submission_id`、`submitted_at`、`review_status` 和 `artifacts`。`review_status` 为 `none`（未请求审核）、`pending`、`approved` 或 `rejected`。`input_artifacts` 只列出 Workflow 的直接上游产物，`shared_artifacts` 只列出 Blackboard 的共享历史；空集合均为 `[]`。历史与输入的区别见 [Artifact 模型](whitepapers/09-artifacts.zh-CN.md#后续协作者能看到什么)。WorkItem Context 和产物列表接口仍保留所有已提交历史；查看者 Task Detail 的 `artifacts` 也保持不变。
 
-`input_artifacts` 和 `shared_artifacts` 按提交分组。每组包含 `task_id`、`submission_id`、`submitted_at`、`review_status` 和 `artifacts`。审核状态为 `none`（未请求审核）、`pending`、`approved` 或 `rejected`。要查全部已提交版本，可查看工作项上下文的 `artifacts` 或调用 `GET /work-items/{id}/artifacts`。任务详情的 `artifacts` 只列出该任务的提交产物。参见 [Artifact 模型](whitepapers/09-artifacts.zh-CN.md#后续协作者能看到什么)。
+Workflow Task Definition 可以声明必交 Artifact 名称与说明。执行者可以登记绝对外部 URI，或上传到唯一托管 Store，再在 `submit_task.artifact_ids` 中提交。暂存 Artifact 只属于创建它的 Claim，已提交 Artifact 对整个 WorkItem 可见。
 
-#### 读取文件和提交产物
+托管上传使用稳定 `kairos://` URI、SHA-256 digest 和先登记后写文件的恢复流程。无引用的 Blob、过期暂存产物、pending 上传和已完成的幂等重放记录按 retention 回收；原始输入和已提交 Artifact 不由该生命周期删除。大文件应使用外部持久存储并登记 URI。
 
-将托管文件的 `id` 用于 `GET /artifacts/{id}/content`，或作为 `artifact_id` 传给 MCP 的 [`read_artifact`](#mcp-工具)。外部链接需要自行访问。控制台支持预览不超过 256 KiB 的 UTF-8 文本，可在 Markdown 和原文间切换。预览忽略原始 HTML 和图片，只启用绝对 HTTP(S) 链接。其他托管文件仍可下载。
-
-交付任务成果时，先用当前 Claim 上传文件或登记外部 URI，再把暂存产物的 ID 放进 `submit_task.artifact_ids`。Workflow 要求的必交名称见 `expected_artifacts`。原始输入的 ID 不能用于提交。
+控制台可在原始输入、Task 和 WorkItem 产物历史中按需预览不超过 256 KiB 的托管 UTF-8 文本，支持 Markdown 渲染（含表格、任务列表）与原文切换。预览复用现有认证内容接口，关闭或读取超限时取消请求。这是浏览器预览上限，不改变上传或下载限制。过大或非文本文件仍可下载，外部 URI Artifact 保留为链接。预览忽略原始 HTML 和图片，只启用绝对 HTTP(S) 链接。
 
 ## 关键上限
 
@@ -221,7 +210,6 @@ curl --fail-with-body "$KAIROS_URL/api/v1/work-items" \
 | Workflow 节点实例 | 默认每节点/WorkItem 100，可配置上限 500 |
 | Blackboard WorkItem | 1,000 个 Task，10,000 条 Relation |
 | Claim 历史 | 每 WorkItem 128 条 Coordination Claim；每 Task 128 条 Claim |
-| 工作项输入 | 最多 64 份，所有文件合计默认不超过 16 MiB（`KAIROS_ARTIFACT_MAX_UPLOAD_BYTES`）。JSON 最多 1 MiB。整个 multipart 请求的大小上限为文件总额度加 1 MiB |
 | Task 关联历史 | 各 64 条 Submission、Review、普通 Failure、Transition Decision 和 Artifact |
 | 历史文本字段 | 32 KiB UTF-8 |
 | `find_work` | 每个 candidate kind 默认 5，最大 50 |
@@ -269,7 +257,7 @@ MCP 与 HTTP 复用身份解析和应用层授权。身份来自传输层，不�
 
 `read_artifact` 接受上下文中的 `artifact_id` 和可选的字节偏移量 `offset`（默认 0）。每次最多读取 8 KiB 原始字节，结果在 `content` 中。每段按自己的 `encoding` 解码。有效且不含 NUL 的 UTF-8 文本返回 `utf-8`，其他内容返回标准 `base64`。把 `next_offset` 作为下一次的 `offset`，直到其值为 `null`。空文件返回空文本。偏移量为负数，或非零偏移量达到或超过文件长度时，工具返回错误。
 
-`read_artifact` 和 HTTP 下载遵循相同的权限规则。只要 Claim 仍然有效，任务执行者和协调者都可以用各自的令牌读取当前工作项的托管输入和已提交文件。任务执行者还可以查看本次 Claim 的暂存文件信息。只有领取任务的普通身份可以下载暂存文件。
+每次读取都复用 HTTP 下载的授权规则。Task 与 Coordination Executor Token 只能在 Claim 有效期间读取绑定 WorkItem 内的托管原始输入和已提交文件。暂存文件仅允许持有该活跃 Claim 的普通身份读取。Kairos 不代为访问外部 URI。
 
 `upload_artifact` 接受不带 data URI 前缀的标准 Base64，只适合小文件；大文件应通过 `create_artifact` 登记持久外部 URI。
 

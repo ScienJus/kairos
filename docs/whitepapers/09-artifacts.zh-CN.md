@@ -1,49 +1,60 @@
 # Kairos Artifact 模型
 
-Kairos 用 Artifact 记录协作中的文件和外部链接。以撰写报告为例，创建工作项时附上的需求说明 `brief.md` 和写作任务提交的初稿 `draft.md` 都是 Artifact。前者是整个工作项的原始输入，后者是一次任务的交付物。
+“实现已经完成”这样的结果有价值，但它并不是实现本身。审核者和后续执行者还需要一种持久方式，找到真正产出的 Commit、文档、报告、归档包或上传文件。
+
+Kairos 把这种具体交付物称为 Artifact。Submission 解释结果，Artifact 则让结果在原会话消失后仍然可以被检查。
 
 ## WorkItem 原始输入
 
-在 Workflow 和 Blackboard 中，每个任务都能直接读取 `brief.md`。写作任务可以据此起草报告，校对任务也能对照同一份需求检查初稿。
+输入是创建 Workflow 或 Blackboard 工作项时提供的具名 Artifact。输入和 WorkItem 一起生效，从第一位执行者到后续任务和协调决策，都能按需读取同一批原始材料。
 
-每份输入在工作项内有唯一的名称。工作项创建后，输入清单就固定了。上传文件时，Kairos 保存文件内容。提供外部链接时，Kairos 只保存地址。如果需要日后读到相同的内容，请上传文件或使用带版本的链接。
+输入名称在 WorkItem 内唯一。引用创建后固定，不属于任何 Task、Claim 或 Submission，不能抵作任务交付。托管文件保留原始字节。外部 URI 指向的内容由外部维护，需要复现时应选择带版本的地址。
 
-重试任务或继续执行时，输入 ID 保持不变。从头执行会创建新的工作项。新工作项为同一批文件和链接分配新的 ID，执行者无需访问旧工作项。
+重试和继续执行沿用原输入。从头执行会为新 WorkItem 分配新的 Artifact ID，复用同一份托管内容或外部引用，执行者只需访问当前 WorkItem。
 
 ## 声明预期交付物
 
-在 Workflow 中，可以为任务指定必交产物的名称和说明。例如，写作任务要求交付名为 `draft` 的初稿，执行者提交时就必须附上这个名称的产物。同一次提交里的产物不能重名。除必交产物外，执行者还可以附上其他文件或链接。原始输入不能用来满足交付要求。
+Workflow Task Definition 可以声明具名 Artifact 要求。名称是稳定契约标识，描述用于说明应交付什么。成功 Submission 必须为每个声明名称提交一次 Artifact，也可以附加额外交付物。
 
-Blackboard 通过任务描述说明要交付什么。文件格式、大小和存储方式由工作说明或部署配置决定。
+Blackboard Task 通过描述说明预期交付物，不使用结构化 Artifact 契约。
+
+Kairos 不在 Task Definition 中编码媒体类型、文件格式、数量范围或存储策略；这些内容属于工作说明或部署配置。
 
 ## 从创建到提交
 
-写作任务的执行者领取任务后，可以上传 `draft.md`，也可以登记初稿的外部地址。提交前，只有本次领取任务的执行者能看到这份暂存的初稿。
+执行者只有在持有 Active Task Claim 时才能创建任务产物，可以：
 
-执行者调用 `submit_task` 时带上初稿的 Artifact ID。Kairos 会检查任务领取记录（Claim）和交付要求，然后在同一事务中保存提交记录（Submission）、关联产物并结束 Claim。提交后，工作项的其他协作者也能看到初稿。
+- 登记位于其他系统中的绝对 URI；或
+- 把小体积内容上传到当前部署的托管 Artifact Store。
+
+Artifact 在 `submit_task` 携带其 ID 前只暂存于创建它的 Claim。提交会原子校验 Claim 归属和 Workflow 要求、创建不可变 Submission、绑定 Artifact，并结束执行责任。
 
 ## 后续协作者能看到什么
 
-修改报告的 Agent 可以从工作项中读取需求说明，再从上游写作任务的提交记录中找到初稿。即使后来有人提交了同名文件，也要使用触发本次任务的那一版。
+暂存 Artifact 只在创建它的 Claim 内可见。提交后 Artifact 对整个 WorkItem 可见；即使 Review 驳回结果，它仍保留在对应 Submission 历史中。
 
-- **Workflow** 按本次任务实际依赖的直接上游提交提供产物。更早的祖先任务、跳过的任务和没有产物的提交都不会出现在这里。重试时保留原来的依赖关系。
-- **Blackboard** 共享整个工作项的提交历史，任务之间的关联不会缩小可见范围。待审核和已驳回的版本都会保留，使用前应检查审核状态。
+WorkItem 的产物列表是完整提交历史，并不表示“当前有效成果”。循环、重试和审核修订可以产生同名 Artifact，名称只在同一次 Submission 内唯一。控制台的 Workflow 产物历史以 Definition node 为一级入口，节点内按 Task 执行实例和 Submission 展示；Blackboard 按独立 Task 分组，不合并同名 Task。显示提交时间、审核状态和反馈，并默认折叠较早的执行或提交。节点执行次数不是整个 WorkItem 的全局轮次。
 
-工作项的产物历史收录所有已提交版本。例如，初稿被驳回后，执行者可以提交修订稿。审核者仍能比较两版文件和各自的审核意见。暂存文件和原始输入都不进入这份历史。
+除原始输入外，执行上下文将任务产物分成三类：当前 Active Claim 的暂存产物；Workflow 本次直接输入的产物；Blackboard 的共享提交历史。Workflow 输入来自当前 Activation 记录的已应用推进决策所绑定的具体 Submission，不按名称或时间选最新版，也不自动补入祖先产物。跳过来源或没有 Artifact 的输入不产生分组；失败重试保留原输入关联。Blackboard 共享历史包含待审核和已驳回材料，以来源和审核状态区分；Task Relation 不用于裁剪这个共享范围。
 
-控制台按 Workflow 节点、执行实例和提交记录分组，节点上的次数只统计该节点的执行。Blackboard 按任务分组，即使标题相同也分开展示。较早的版本默认折叠，展开可查看提交时间和审核意见。
+Context 只返回 Artifact 元数据，不直接注入文件内容。客户端可以通过认证 HTTP 端点或 MCP 工具 `read_artifact` 按需读取托管内容。控制台可在对应 Submission 与审核历史旁预览小型文本成果。精确字段与预览边界见 [API 参考](../api-reference.zh-CN.md#artifact)。
 
-上下文只列出每份材料的名称、ID 和地址。读取托管文件内容时，可使用 HTTP 下载接口或 MCP 的 `read_artifact`。具体字段和权限见 [API 参考](../api-reference.zh-CN.md#artifact)。
+重试不会覆盖已提交 Artifact。新的执行尝试会创建新的 Artifact 和 Submission，保留之前的证据。
+
+如果一份报告被 Review 驳回，原文件仍留在对应 Submission 下。下一位执行者上传修订版并单独提交，审核者可以比较两次尝试，而不是只看到一份历史已经消失的可变文件。
 
 ## Artifact 存储与保留
 
-Kairos 在写入文件前先登记 `kairos://` 地址，并记录文件大小和 SHA-256 摘要。大文件可以保存在外部存储中，在 Kairos 登记其绝对 URI。
+部署方拥有一个托管 Store，并决定上传、保留和垃圾回收策略。托管 Artifact 使用稳定的 `kairos://` URI，并保存 Digest 与大小。大体积交付物应放在持久外部存储中，再登记绝对 URI。
 
-Claim 有效期间，Kairos 保留暂存文件。Claim 结束后，系统可以清理过期的暂存文件和未完成的上传。原始输入与已提交的产物都会保留。
+Active Claim 会保护其暂存 Artifact。Claim 结束后，过期暂存产物和未完成上传记录可以被回收。原始输入和已提交 Artifact 作为工作历史保留。
+
+精确上传方式、上限、重放语义、权限和默认值见 [API 参考](../api-reference.zh-CN.md)与 [OpenAPI](../openapi.yaml)。
 
 ## Artifact 不变量
 
-- 每个 Artifact 只属于一个工作项。原始输入随工作项创建，任务产物由持有有效 Claim 的执行者创建。
-- 只有创建产物的 Claim 可以提交它。提交后，产物与提交记录的关联固定，审核不会删除产物。
-- Kairos 不会自动把文件内容写进上下文或任务结果。
-- 清理存储时必须保留原始输入和已提交的产物。
+- 每个 Artifact 只属于一个 WorkItem。原始输入随 WorkItem 创建，任务产物来自 Task Claim。
+- 其他 Claim 不能提交当前 Claim 的暂存内容。
+- Submission 不可变地绑定 Artifact，Review 不会删除它们。
+- Artifact 内容不会复制进普通 Context 或 Result 字段。
+- 存储清理不得改变已接受的业务历史。

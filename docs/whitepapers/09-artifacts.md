@@ -1,49 +1,60 @@
 # Kairos Artifact Model
 
-Kairos uses Artifacts to track files and external links. When two agents collaborate on a report, the brief (`brief.md`) you attach at creation is an input to the entire WorkItem. The draft (`draft.md`) the writer submits is a deliverable of the writing Task. Both are Artifacts.
+A result such as “implementation completed” is useful, but it is not the implementation. Reviewers and later executors also need a durable way to find the commit, document, report, archive, or uploaded file that was actually produced.
+
+Kairos calls that concrete deliverable an Artifact. A Submission explains the outcome; its Artifacts make the outcome inspectable after the original session is gone.
 
 ## WorkItem Inputs
 
-In both Workflows and Blackboards, every Task can read `brief.md` directly. The writer can use it to draft the report, and the editor can check the draft against the same brief.
+An input is a named Artifact supplied when creating a Workflow or Blackboard WorkItem. Every Task and coordination decision can consult the same originals, including the first executor before any Submission exists. Inputs and the WorkItem become visible together.
 
-Each input has a unique name within the WorkItem. The input list is fixed at creation. Kairos stores the contents of uploaded files and only the address of an external resource. If you need to reproduce a result, upload the file or use a versioned link.
+Input names are unique within the WorkItem. Their references are immutable and have no Task, Claim or Submission. The managed store retains uploaded bytes. An external URI identifies material controlled by its owner, so use a versioned URI when reproducibility matters. Inputs cannot satisfy a Task's delivery requirements.
 
-Retries and Continue keep the same input IDs. Start over creates a new WorkItem with fresh IDs for the same files and links. Its executors can read them without access to the original WorkItem.
+Retries and Continue keep the same inputs. Start over assigns new Artifact IDs in the new WorkItem and reuses the same managed bytes or external references. This keeps each executor within its own WorkItem scope.
 
 ## Declaring the Expected Deliverable
 
-A Workflow Task Definition can specify required deliverables by name and description. For example, if the writing Task requires a `draft`, the executor must submit an Artifact with that name. Executors may include additional deliverables. All names within a Submission must be unique. A WorkItem input cannot satisfy a delivery requirement.
+A Workflow Task Definition may declare named Artifact requirements. The name is the stable contract key and the description tells the executor what to deliver. Every declared name must appear once in a successful Submission; additional Artifacts are allowed.
 
-Blackboard Tasks describe deliverables in the Task description. Work instructions and deployment settings govern file formats, sizes and storage.
+Blackboard Tasks express expected deliverables in their description rather than a structured Artifact contract.
+
+Kairos deliberately does not encode media type, file format, count range, or storage policy in a Task Definition. Those details belong to the work instructions or deployment.
 
 ## From Creation to Submission
 
-After claiming the writing Task, the executor can upload `draft.md` or register a link to it. Until submission, only the executor holding that Claim can see the staged draft.
+An executor needs an active Task Claim to create a deliverable. It can either:
 
-The executor passes the draft's Artifact ID to `submit_task`. Kairos verifies Claim ownership and delivery requirements, then records the Submission, attaches the Artifacts and ends the Claim in one transaction. The draft is now visible to other collaborators on the WorkItem.
+- register an absolute URI for a deliverable stored elsewhere; or
+- upload small content to the deployment's managed Artifact Store.
+
+The Artifact remains staged to its creating Claim until `submit_task` includes its ID. Submission atomically validates Claim ownership and Workflow requirements, creates the immutable Submission, binds the Artifacts, and ends responsibility.
 
 ## What Later Collaborators Can See
 
-The editor reads the brief from the WorkItem and the draft from the writer's Submission. Even if someone later submits another file with the same name, the editor needs the version that led to this Task.
+A staged Artifact is visible only inside its creating Claim. A submitted Artifact is visible throughout the WorkItem and remains attached to its Submission even when Review rejects that result.
 
-- **Workflow** supplies the Artifacts from the exact direct upstream Submissions that triggered this Task. Earlier ancestors, skipped Tasks and Submissions without Artifacts contribute no files. Retries retain those dependencies.
-- **Blackboard** shares the WorkItem's submission history across Tasks, regardless of Task Relations. Check the Review status before using a file because pending and rejected versions remain visible.
+The WorkItem artifact list is complete submission history, not a set of current effective deliverables. Loops, retries, and Review revisions can produce repeated names; names are unique only within a Submission. The console groups Workflow artifact history by Definition node, then Task execution instance and Submission. Blackboard history groups independent Tasks without merging equally titled Tasks. Submission time, Review status and feedback remain visible, with older executions/submissions collapsed by default. Node execution counts are not global WorkItem rounds.
 
-The WorkItem's Artifact history includes every submitted version. If a reviewer rejects a draft, the writer can submit a revision and the reviewer can compare both versions and their feedback. WorkItem inputs and staged files stay out of this history.
+Execution context separates the active Claim's staged artifacts, the Workflow's direct input artifacts, and Blackboard shared submission history. Workflow inputs resolve the exact Submission referenced by each applied decision in the current activation's input receipts. They never select the newest artifact by name or time or fall back to ancestors. Skipped sources and inputs without artifacts contribute no group; replacement attempts retain their input receipts. Blackboard shared history includes pending and rejected submissions with provenance and Review status; advisory Task Relations do not restrict this shared scope.
 
-The console groups Workflow history by node, execution instance and Submission. Execution counts apply to each node individually. Blackboard history groups by Task, even when titles match. Expand older entries to see submission times and Review feedback.
+Context responses expose Artifact metadata, not file bytes. Clients can fetch managed content on demand through the authenticated HTTP endpoint or the MCP tool `read_artifact`. The console can preview small text deliverables alongside their Submission and Review history. Exact fields and preview boundaries are defined in the [API reference](../api-reference.md#artifacts).
 
-Contexts provide names, IDs and URIs. Use the HTTP content endpoint or the MCP tool `read_artifact` to read managed files. See the [API reference](../api-reference.md#artifacts) for fields and permissions.
+Retries never overwrite submitted Artifacts. A later attempt creates new Artifacts and a new Submission, preserving the earlier evidence.
+
+If Review rejects a report, the rejected file remains attached to that Submission. The next executor uploads a revised report and submits it separately, allowing the reviewer to compare attempts instead of seeing one mutable file whose history has disappeared.
 
 ## Artifact Storage and Retention
 
-Kairos registers a stable `kairos://` URI before writing a managed file and records its SHA-256 digest and size. For large files, use durable external storage and register an absolute URI.
+The deployment owns one managed Store and the upload, retention, and garbage-collection policy. Managed Artifacts use stable `kairos://` URIs plus digest and size metadata. Large deliverables should live in durable external storage and be registered by absolute URI.
 
-An active Claim protects its staged files. Once it ends, Kairos can collect expired staged files and incomplete uploads. It retains WorkItem inputs and submitted deliverables.
+An active Claim protects its staged Artifacts. After the Claim ends, old staged deliverables and incomplete upload records may be collected. Original inputs and submitted Artifacts are retained as work history.
+
+Exact upload transports, limits, replay behavior, permissions, and defaults are defined in the [API Reference](../api-reference.md) and [OpenAPI](../openapi.yaml).
 
 ## Artifact Invariants
 
-- Each Artifact belongs to one WorkItem. Inputs arrive at creation. Task deliverables originate from an active Claim.
-- Only the creating Claim can submit a deliverable. Its link to the Submission is permanent and survives Review.
-- Kairos never copies file contents into ordinary context or result fields automatically.
-- Storage cleanup preserves WorkItem inputs and submitted Artifacts.
+- Each Artifact belongs to one WorkItem. Inputs are attached at WorkItem creation. Task deliverables originate from a Task Claim.
+- Staged content cannot be submitted by another Claim.
+- Submission binds Artifacts immutably; Review does not erase them.
+- Artifact content is not copied into ordinary context or result fields.
+- Storage cleanup never changes accepted business history.

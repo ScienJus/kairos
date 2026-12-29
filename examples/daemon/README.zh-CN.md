@@ -27,13 +27,11 @@ PostgreSQL DSN 会被清空。凭据不会打印或出现在命令参数中。�
 的清理顺序。Ctrl-C 先停止 Daemon 再停止 Core，清理期间重复信号不会中断等待，之后可手动
 检查并删除目录。
 
+Task Harness 先从 `work_item.inputs` 获取原始材料，使用 `input_artifacts` 读取本次 Workflow 直接输入，使用 `shared_artifacts` 查看 Blackboard 共享证据，使用 `staged_artifacts` 找到当前 Claim 的待提交产物。不要从同名历史文件中按时间猜输入；字段说明见 [API 参考](../../docs/api-reference.zh-CN.md#artifact)。
+
 ## 让两种 CLI 协作
 
-`run.sh` 只启动一个 Codex Daemon。要让两个 Agent 交接文件，可以在同一个 Core 上配置两个 Daemon，分别使用自己的身份令牌和工作目录。启动方法见 [CLI 适配器指南](../../internal/daemon/cliadapter/README.md)。
-
-在 Workflow 中让校对任务直接依赖写作任务。Claude Code（`writer`）通过 MCP 上传初稿，并把文件 ID 交给 Daemon 提交。Codex（`checker`）从 `get_task_context` 返回的 `input_artifacts` 中找到初稿，按 ID 下载。创建工作项时附上的需求说明在 [`work_item.inputs`](../../docs/api-reference.zh-CN.md#artifact) 中。
-
-如果改由 Claude Code 校对，它可以用初稿的 ID 调用 `read_artifact` 读取文件。
+在同一个 Core 中为两个 Agent 配置不同的 Role。让 `writer` 使用 Claude Code 调用 MCP 上传 Artifact，让 `checker` 使用 Codex 下载并验证直接输入。反向交接时，Claude Code 从 `get_task_context` 的 `input_artifacts` 取得 ID，调用 `read_artifact` 读取 Codex 提交的文件。两个 Daemon 分别使用各自的 Identity Token 和私有工作目录，按 [CLI 适配器指南](../../internal/daemon/cliadapter/README.md) 启动。上面的 `run.sh` 仍是单个 Codex Daemon 示例。
 
 以下测试用两个模拟 CLI、独立身份和真实 SQLite、HTTP、MCP 检查交接，不消耗模型额度。
 

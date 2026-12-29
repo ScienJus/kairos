@@ -556,19 +556,14 @@ paths:
       operationId: createWorkItem
       summary: Create Work Item
       description: |
-        Attach up to 64 inputs when creating a WorkItem. Names must be nonblank
-        and unique after trimming whitespace. Each input has a name and either
-        an absolute external URI or a file reference.
-
-        Use application/json for links only. For multipart/form-data, send one
-        work_item text field containing the creation JSON. Each file reference
-        names a distinct file part. Reserve work_item for the JSON field and
-        include exactly the referenced files.
-
-        Uploads require Idempotency-Key. Reuse it only for identical metadata
-        and bytes. The combined upload limit is KAIROS_ARTIFACT_MAX_UPLOAD_BYTES
-        (default 16 MiB). The JSON limit is 1 MiB. The total multipart request
-        limit is the upload limit plus 1 MiB.
+        Specify up to 64 original inputs. Names are unique after trimming.
+        JSON accepts external absolute URIs. For files, send one work_item JSON
+        text field, plus one file part per file reference. Each reference is
+        the distinct part name, excluding work_item. Do not add unused parts.
+        File uploads require Idempotency-Key. A retry must keep metadata and
+        bytes unchanged. KAIROS_ARTIFACT_MAX_UPLOAD_BYTES applies to combined
+        file bytes (default 16 MiB). The request allows 1 MiB additional
+        multipart overhead. JSON metadata is limited to 1 MiB.
       parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody:
         required: true
@@ -828,26 +823,7 @@ paths:
     post:
       operationId: startOverWorkflow
       summary: Start over in a new WorkItem using the source Workflow and intent
-      description: |
-        A human can start a new WorkItem using the source Workflow's Definition
-        version, goal, constraints and current limit override. The new WorkItem
-        starts with fresh Task counts and new input IDs for the same managed
-        files or external links. Kairos reuses the stored bytes.
-
-        The source keeps its history and advances its version. If it is open
-        with current failed Tasks, Kairos marks it failed and revokes remaining
-        Claims in the same transaction. A failed source stays failed.
-
-        The new WorkItem includes a UTF-8-safe failure summary of at most 32 KiB
-        with the source ID and current WorkItem and Task failure reasons.
-        Only instructions supplied in this request carry over. Prior submissions,
-        reviews, Task deliverables and earlier summaries stay on the source.
-        Scoped executors cannot read that history. Include links to external
-        results they should reuse. Starting over leaves external actions intact.
-
-        An identical retry with the same Idempotency-Key returns the same new
-        WorkItem. This operation has no MCP tool and cannot resume at an
-        arbitrary stage.
+      description: Human-only. Copies original intent, pinned Definition version, current limit override and a bounded failure summary; creates fresh start Tasks with independent counts. An Open source with current failed Tasks is failed and its remaining Claims revoked atomically; an already Failed source stays Failed. The source retains history and advances its version. The UTF-8-safe 32 KiB start-over summary includes the source ID and current WorkItem/failed Task reasons. Only Human instructions supplied in this request are carried separately. Original inputs receive new IDs for the same URIs. Old Task outputs, Reviews, Submissions, instructions and start-over summaries stay on the source. Scoped executors cannot read the source WorkItem; include external outcomes to reuse in the new instructions. External actions are not undone and managed artifact files are not copied. Identical requests with the same Idempotency-Key return the same new WorkItem. No arbitrary-stage replay or Agent MCP mutation.
       parameters:
         - name: Idempotency-Key
           in: header
@@ -1086,7 +1062,7 @@ paths:
     get:
       operationId: getArtifactContent
       summary: Get Artifact Content
-      description: Read an uploaded WorkItem input or submitted file within the authorized WorkItem. Only the ordinary identity that owns an active Claim can read its staged files. Kairos never fetches external URIs.
+      description: Managed WorkItem originals and submitted files are readable within WorkItem scope. Staged files require the ordinary identity owning the active Claim. External URIs are never fetched.
       responses:
         '200':
           description: Managed Artifact bytes
@@ -1963,7 +1939,7 @@ components:
           properties:
             inputs:
               type: array
-              description: Files and links fixed at WorkItem creation in either mode. Empty when the creator supplied no inputs.
+              description: Immutable original materials in both coordination modes. Empty when none were supplied.
               maxItems: 64
               items:
                 type: object
@@ -2295,7 +2271,7 @@ components:
           items: { $ref: '#/components/schemas/Artifact' }
         input_artifacts:
           type: array
-          description: Workflow only. Direct upstream Submissions selected for this Task by the recorded transitions. Skipped Tasks and Submissions without Artifacts contribute no group. For files attached at creation, see work_item.inputs.
+          description: Workflow only. Exact direct input Submissions selected by this activation's applied decision receipts. No global newest-by-name selection or ancestor fallback; skipped sources and sources without artifacts contribute no group. Empty in Blackboard.
           items: { $ref: '#/components/schemas/ArtifactSubmission' }
         shared_artifacts:
           type: array

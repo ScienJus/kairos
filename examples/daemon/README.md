@@ -34,13 +34,11 @@ process group, so terminal SIGINT/SIGTERM cannot bypass this ordering; repeated
 signals during cleanup do not interrupt the waits. Inspect then remove that
 directory manually. Do not point another service at its database while it runs.
 
+Task Harnesses find original materials in `work_item.inputs`. They read exact Workflow inputs from `input_artifacts`, Blackboard shared evidence from `shared_artifacts`, and current Claim uploads from `staged_artifacts`. Do not guess inputs from the newest same-name history file; see the [API reference](../../docs/api-reference.md#artifacts).
+
 ## Hand off work between CLIs
 
-`run.sh` starts a single Codex Daemon. To hand files between two agents, run two Daemons against the same Core, each with its own Identity Token and private workspace. See the [CLI adapter guide](../../internal/daemon/cliadapter/README.md).
-
-In a Workflow, make the editing Task depend directly on the writing Task. Have Claude Code (`writer`) upload a draft over MCP and return its ID for submission. Codex (`checker`) can then find the draft in `input_artifacts` from `get_task_context` and download it by ID. A brief attached when the WorkItem was created appears in [`work_item.inputs`](../../docs/api-reference.md#artifacts).
-
-If Claude Code edits the draft instead, it can call `read_artifact` with the draft ID.
+Use two Agent identities on the same Core. Assign a Claude Code Daemon the `writer` role to upload an Artifact over MCP. Assign a Codex Daemon the `checker` role to download and verify that direct input. In the reverse direction, Claude Code takes the ID from `get_task_context` → `input_artifacts` and calls `read_artifact` to read the file submitted by Codex. Use separate Identity Tokens and private workspaces as shown in the [CLI adapter guide](../../internal/daemon/cliadapter/README.md). The `run.sh` example above runs a single Codex Daemon.
 
 This test uses two simulated CLIs with separate identities, real SQLite, HTTP and MCP, and no model quota.
 

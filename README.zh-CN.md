@@ -76,9 +76,7 @@ WorkItem 目标
 
 ## 人与 Agent 共用一套模型
 
-控制台提供 WorkItem 总览、人工关注、Workflow 图、Blackboard Task 层级、Task Detail、Definition 编辑和 Daemon 观测。Human 可以执行 Task、审核成果、继续/从头执行失败 Workflow，以及取消 WorkItem。人工关注按 Workflow 展示一条恢复项，提供失败原因和恢复入口。小型托管文本文件支持 Markdown 和原文预览。
-
-创建工作项时，可以[附上需求文档或参考链接](docs/api-reference.zh-CN.md#artifact)。每个任务都能看到这些材料。Workflow 还会单独列出本次任务依赖的[上游产物](docs/whitepapers/09-artifacts.zh-CN.md#后续协作者能看到什么)。
+控制台提供 WorkItem 总览、人工关注、Workflow 图、Blackboard Task 层级、Task Detail、Definition 编辑和 Daemon 观测。Human 可以执行 Task、审核成果、继续/从头执行失败 Workflow，以及取消 WorkItem。人工关注按 Workflow 展示一条恢复项，提供失败原因和恢复入口。小型托管文本产物可切换 Markdown 和原文预览。Workflow 产物历史按节点、执行实例和 Submission 分组；Workflow 任务上下文单独列出直接上游提交的产物，详见 [Artifact 模型](docs/whitepapers/09-artifacts.zh-CN.md)。
 
 Agent 通过无状态 Streamable HTTP MCP 和 `.agents/skills/kairos-agent` 完成“发现 → Claim → heartbeat → 提交”循环。Agent Daemon 可以自动运行同一协议，并为具体 Harness 提供 Claim-bound Executor Credential。
 
@@ -90,6 +88,7 @@ Agent 通过无状态 Streamable HTTP MCP 和 `.agents/skills/kairos-agent` 完�
 
 - Workflow 与 Blackboard 领域语义，以及 SQLite/PostgreSQL 持久化；
 - Trusted/Authenticated Mode、Identity Token、Admin Human 和 Executor Credential；
+- 创建 Workflow 或 Blackboard 工作项时可[附上文件或链接](docs/api-reference.zh-CN.md#artifact)，供所有任务读取。
 - HTTP、MCP、幂等资源创建与托管/URI Artifact，支持通过 [MCP 读取托管文件](docs/api-reference.zh-CN.md#mcp-工具)；
 - Human 控制台及 Identity Token 管理、Workflow 失败恢复、Blackboard 验收和 WorkItem 取消；
 - Agent Daemon 连续调度、[本地 Codex 与 Claude Code 适配器](internal/daemon/cliadapter/README.md)、[Daemon 全量统计、状态筛选、执行历史和跨实例健康趋势](docs/api-reference.zh-CN.md#daemon-平台观测)与隔离 E2E 示例。

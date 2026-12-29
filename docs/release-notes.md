@@ -6,19 +6,13 @@
 
 ### WorkItem inputs
 
-You can [attach files and links](api-reference.md#artifacts) when creating a WorkItem. Executors can find these materials before the first Task starts. Both WorkItem and Task contexts now include `work_item.inputs`. Existing WorkItems return `[]` for this field.
+Create a WorkItem with [files and external references](api-reference.md#artifacts). Both execution contexts now include `work_item.inputs`. Existing work returns `[]`. Migration `011_work_item_inputs` preserves Task Artifacts, rebuilds the SQLite Artifact table and changes provenance constraints in PostgreSQL. Follow the backup and single-Core upgrade procedure below. Allow space for the SQLite table and index rebuild.
 
 ### Daemon monitoring
 
 The [observation API](api-reference.md#daemon-platform-observation) adds a fleet overview with counts and status filters, dispatch history and execution health across restarts. Existing Daemons can report unchanged. Restart list and event pagination after upgrading because earlier cursors expire.
 
-### Upgrading from `v0.1.0-alpha.1`
-
-1. Stop all Core processes sharing the database. Back up the database and managed files. On SQLite, allow disk space to rebuild the `artifacts` table and indexes.
-2. Start one upgraded Core and let it run the migrations. `009_daemon_monitor` backfills dispatch references and result classifications and adds indexes. `010_daemon_slots` backfills slot capacity. `011_work_item_inputs` lets Kairos store inputs independently of Tasks and preserves existing deliverables. On PostgreSQL this last migration updates the Artifact columns, constraints and indexes in place.
-3. Check `/healthz`, historical instances and Task deliverables before starting the remaining upgraded processes. Keep older Core writers offline.
-
-To roll back, stop Core, save any subsequent writes separately, then restore the backup and previous binaries.
+To upgrade from `v0.1.0-alpha.1`, stop all Core processes sharing the database and back up the database and managed artifacts. Start one new Core first. Automatic migration `009_daemon_monitor` backfills dispatch references and result classifications and adds indexes for SQLite and PostgreSQL. Migration `010_daemon_slots` backfills the slot capacity of existing instances. Wait for `011_work_item_inputs` to finish as well. Allow time for all retained events and instances. Check `/healthz` and historical instances before starting the remaining upgraded processes. Avoid older Core writers. To roll back, stop Core, preserve any subsequent writes separately and restore the pre-upgrade backup and binaries.
 
 ### First-use setup
 

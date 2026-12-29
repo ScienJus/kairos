@@ -66,12 +66,12 @@ Review applies to the current Submission. Submission ends the Claim and enters `
 
 A Workflow WorkItem completes when all instantiated Tasks on the selected path have ended and no further Task needs to be created. Unapproved results and unresolved optional decisions do not advance it.
 
-After a Workflow fails, a human can decide how much completed work to keep.
+After failure, a Human has two recovery paths:
 
-- **Continue execution** keeps the current WorkItem, successful branches and history. Kairos creates replacement Tasks for failed or interrupted work.
-- **Start over** creates a WorkItem with the same goal, Definition version and [original inputs](09-artifacts.md#workitem-inputs). The next executor sees a summary of the failure and any instructions you provide.
+- **Continue execution** keeps the current WorkItem, successful branches, and history, then creates replacement Task instances for current failed or interrupted work;
+- **Start over** creates a new WorkItem from the same Definition version and original intent. It reuses [original inputs](09-artifacts.md#workitem-inputs) and includes a bounded failure summary and Human instructions.
 
-Both paths require fresh Claims. Neither lets you restart at an arbitrary step. See [Workflow recovery](../api-reference.md#workflow-recovery) for details.
+Neither revives old Claims or offers arbitrary-stage replay. See the [API Reference](../api-reference.md) for retry instructions, instance limits, responses, and conflicts.
 
 ## Workflow Invariants
 

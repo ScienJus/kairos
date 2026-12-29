@@ -66,12 +66,12 @@ Review 作用于当前 Submission。需审核时，提交结束 Claim 并进入 
 
 当已选路径上所有已产生 Task 结束，且没有后续 Task 需要产生时，WorkItem 完成。未通过 Review 的结果和未定案 optional 决策不参与推进。
 
-Workflow 失败后，可以根据已有成果决定如何恢复。
+Workflow 失败后有两种 Human 恢复路径：
 
-- **继续执行**会保留当前工作项、成功分支和执行历史，只为失败或中断的任务创建替代任务。
-- **从头执行**会用原目标、同一版本的协作方案和[原始输入](09-artifacts.zh-CN.md#workitem-原始输入)创建新工作项。新的执行者可以看到本次失败摘要和你补充的说明。
+- **继续执行**：保留当前 WorkItem、成功分支和历史，为当前失败或中断的工作创建替代 Task 实例；
+- **从头执行**：使用同一 Definition 版本和原始目标创建新 WorkItem，复用[原始输入](09-artifacts.zh-CN.md#workitem-原始输入)，携带有界失败摘要与 Human 说明。
 
-两种方式都需要重新领取任务，也都不能指定从任意步骤重跑。具体操作和限制见 [API 参考](../api-reference.zh-CN.md#workflow-恢复)。
+两种路径都不复活旧 Claim，也不提供任意阶段回放。重试指引、实例上限、响应与冲突语义见 [API 参考](../api-reference.zh-CN.md)。
 
 ## Workflow 不变量
 
