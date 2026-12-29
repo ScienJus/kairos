@@ -168,10 +168,16 @@ func TestReadArtifactMCP(t *testing.T) {
 	if last.Encoding != "utf-8" || last.Content != "你好" || last.NextOffset != nil {
 		t.Fatalf("bad continuation: %+v", last)
 	}
-	other, err := service.CreateWorkItem(ctx, application.CreateWorkItemCommand{Definition: domain.DefinitionBinding{ID: "mcp-blackboard", Mode: domain.CoordinationModeBlackboard, Version: 1}, Identity: identity.Identity{Actor: domain.ActorRef{Kind: domain.ActorHuman, ID: "setup"}}, Title: "Other", Goal: "Separate scope"})
+	other, err := service.CreateWorkItem(ctx, application.CreateWorkItemCommand{Definition: domain.DefinitionBinding{ID: "mcp-blackboard", Mode: domain.CoordinationModeBlackboard, Version: 1}, Identity: identity.Identity{Actor: domain.ActorRef{Kind: domain.ActorHuman, ID: "setup"}}, Title: "Other", Goal: "Separate scope", OperationID: "other-inputs", Inputs: []application.WorkItemInputSpec{{Name: "private", File: strings.NewReader("separate original")}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	callTool[coordinationClaimOutput](t, ctx, agent, "claim_work_candidate", claimWorkCandidateInput{WorkItemID: string(other.ID), Kind: "empty_blackboard", OperationID: "other", ExecutorToken: mcpExecutorToken(3)})
-	read(connect(mcpExecutorToken(3)), file.ID, *first.NextOffset, "outside the executor WorkItem scope")
+	otherReader := connect(mcpExecutorToken(3))
+	read(otherReader, file.ID, *first.NextOffset, "outside the executor WorkItem scope")
+	otherContext := callTool[workItemContextOutput](t, ctx, otherReader, "get_work_item_context", workItemContextInput{WorkItemID: string(other.ID)})
+	if len(otherContext.WorkItem.Inputs) != 1 {
+		t.Fatalf("missing input: %+v", otherContext.WorkItem)
+	}
+	read(connect(mcpExecutorToken(2)), string(otherContext.WorkItem.Inputs[0].ID), 0, "outside the executor WorkItem scope")
 }

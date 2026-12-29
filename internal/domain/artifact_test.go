@@ -33,3 +33,23 @@ func TestArtifactRequiresAbsoluteURI(t *testing.T) {
 		t.Fatalf("relative Artifact URI: %v", err)
 	}
 }
+
+func TestWorkItemInputProvenance(t *testing.T) {
+	a := Artifact{ID: "input", WorkItemID: "work", Name: "brief", URI: "https://example.org/brief", CreatedAt: time.Now()}
+	if err := a.Validate(); err != nil || !a.IsWorkItemInput() {
+		t.Fatalf("valid original: %v", err)
+	}
+	submission := SubmissionID("submitted")
+	for _, mutate := range []func(*Artifact){
+		func(a *Artifact) { a.TaskID = "task" },
+		func(a *Artifact) { a.ClaimID = "claim" },
+		func(a *Artifact) { a.SubmissionID = &submission },
+		func(a *Artifact) { a.TaskID = " "; a.ClaimID = " " },
+	} {
+		bad := a
+		mutate(&bad)
+		if bad.IsWorkItemInput() || !errors.Is(bad.Validate(), ErrInvalidModel) {
+			t.Fatalf("accepted mixed provenance %+v", bad)
+		}
+	}
+}

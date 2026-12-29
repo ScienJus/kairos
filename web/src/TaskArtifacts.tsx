@@ -2,7 +2,7 @@ import { lazy, Suspense, useState } from "react";
 import { Download, ExternalLink, Eye } from "lucide-react";
 import { api } from "./api";
 import { useI18n } from "./i18n";
-import type { Identity, TaskDetailView } from "./types";
+import type { Identity, WorkItemInput } from "./types";
 import { FormError } from "./ui";
 
 const ArtifactPreview = lazy(() => import('./ArtifactPreview'));
@@ -11,7 +11,7 @@ export function ArtifactLinks({
   artifacts,
   identity,
 }: {
-  artifacts: TaskDetailView["artifacts"];
+  artifacts: WorkItemInput[];
   identity: Identity;
 }) {
   const { t } = useI18n();
@@ -19,7 +19,7 @@ export function ArtifactLinks({
   const [previewID, setPreviewID] = useState<string | null>(null);
   const preview = artifacts.find(artifact => artifact.id === previewID);
 
-  async function download(artifact: TaskDetailView["artifacts"][number]) {
+  async function download(artifact: WorkItemInput) {
     try {
       setError(null);
       const blob = await api.downloadArtifact(identity, artifact.id);

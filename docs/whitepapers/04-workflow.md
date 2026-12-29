@@ -69,7 +69,7 @@ A Workflow WorkItem completes when all instantiated Tasks on the selected path h
 After failure, a Human has two recovery paths:
 
 - **Continue execution** keeps the current WorkItem, successful branches, and history, then creates replacement Task instances for current failed or interrupted work;
-- **Start over** creates a new WorkItem from the same Definition version and original intent, carrying only a bounded failure summary and Human instructions.
+- **Start over** creates a new WorkItem from the same Definition version and original intent. It reuses [original inputs](09-artifacts.md#workitem-inputs) and includes a bounded failure summary and Human instructions.
 
 Neither revives old Claims or offers arbitrary-stage replay. See the [API Reference](../api-reference.md) for retry instructions, instance limits, responses, and conflicts.
 

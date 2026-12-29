@@ -1,21 +1,34 @@
-import { type FormEvent } from 'react'
+import { type FormEvent, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, ShieldCheck } from 'lucide-react'
+import { ArrowDown, Link2, Paperclip, ShieldCheck, X } from 'lucide-react'
 import { api } from './api'
 import { useI18n } from './i18n'
 import type { RouteState } from './route'
 import { refreshHomeState } from './taskOperations'
-import type { CreateWorkItemInput, Identity, Mode, WorkItem } from './types'
+import type { CreateWorkItemInput, Identity, InputDraft, Mode, WorkItem } from './types'
 import { FormError, Modal, formValue, splitValues } from './ui'
 
 export type WorkDefinitionTarget = { id: string; mode: Mode; name: string; version: number }
 
-export function CreateWorkModal({ open, onOpenChange, identity, definition, onCreated, navigate }: {
+type CreateWorkProps = {
   open: boolean; onOpenChange: (open: boolean) => void; identity: Identity
   definition?: WorkDefinitionTarget | null; onCreated?: (workItem: WorkItem) => void
   navigate: (route: RouteState) => void
-}) {
+}
+
+export function CreateWorkModal(props: CreateWorkProps) {
+  return props.open ? <OpenWorkModal {...props} /> : null
+}
+
+function OpenWorkModal({ open, onOpenChange, identity, definition, onCreated, navigate }: CreateWorkProps) {
   const { t } = useI18n()
+  const picker = useRef<HTMLInputElement>(null)
+  const [inputs, setInputs] = useState<InputDraft[]>([])
+  const names = inputs.map(item => item.name.trim()).filter(Boolean)
+  const duplicate = new Set(names).size < names.length
+  function updateInput(index: number, item: InputDraft) {
+    setInputs(inputs.map((current, i) => i === index ? item : current))
+  }
   const queryClient = useQueryClient()
   const blackboards = useInfiniteQuery({
     queryKey: ['blackboard-definitions', identity], queryFn: ({ pageParam }) => api.listBlackboardDefinitions(identity, pageParam),
@@ -31,9 +44,11 @@ export function CreateWorkModal({ open, onOpenChange, identity, definition, onCr
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (duplicate || mutation.isPending) return
     const data = new FormData(event.currentTarget)
     const [id, mode] = definition ? [definition.id, definition.mode] : formValue(data, 'definition').split('|')
     mutation.mutate({
+      inputs: inputs.length ? inputs : undefined,
       definition_id: id, mode: mode as CreateWorkItemInput['mode'],
       title: formValue(data, 'title'), goal: formValue(data, 'goal'), context: formValue(data, 'context'),
       constraints: formValue(data, 'constraints'), acceptance_criteria: formValue(data, 'acceptance'), acceptance_mode: (formValue(data, 'acceptance_mode') || 'none') as CreateWorkItemInput['acceptance_mode'], tags: splitValues(data.get('tags')),
@@ -79,9 +94,29 @@ export function CreateWorkModal({ open, onOpenChange, identity, definition, onCr
       <label>{t('acceptanceCriteria')}<textarea name="acceptance" rows={2} /></label>
       {(!definition || definition.mode === 'blackboard') && <label className="wide">{t('acceptanceMode')}<select name="acceptance_mode" defaultValue="none"><option value="none">{t('acceptanceNone')}</option><option value="agent">{t('acceptanceAgent')}</option><option value="human">{t('acceptanceHuman')}</option></select></label>}
       <label className="wide">{t('tags')}<input name="tags" placeholder="development, backend" /></label>
+      <fieldset className="wide work-inputs" disabled={mutation.isPending}>
+        <legend>{t('workInputs')}</legend>
+        <p>{t('inputHint')}</p>
+        {inputs.map((item, index) => <div className="work-input" key={index}>
+          <input required pattern=".*\S.*" aria-label={`${t('artifactName')} ${index + 1}`} placeholder={t('artifactName')} value={item.name} onChange={event => updateInput(index, { ...item, name: event.target.value })} />
+          {'file' in item ? <span title={item.file.name}>{item.file.name}</span> :
+            <input required type="url" aria-label={`URI ${index + 1}`} placeholder="https://…" value={item.uri} onChange={event => updateInput(index, { ...item, uri: event.target.value })} />}
+          <button type="button" className="quiet-button" aria-label={`${t('removeInput')} ${index + 1}`} onClick={() => setInputs(inputs.filter((_, i) => i !== index))}><X size={14} /></button>
+        </div>)}
+        {duplicate && <div className="form-error" role="alert">{t('inputDuplicate')}</div>}
+        <input ref={picker} type="file" multiple hidden aria-label={t('inputFiles')} onChange={event => {
+          const added = Array.from(event.target.files ?? [], file => ({ name: file.name, file }))
+          setInputs([...inputs, ...added])
+          event.target.value = ''
+        }} />
+        <div className="work-input-actions">
+          <button className="quiet-button" type="button" onClick={() => picker.current?.click()}><Paperclip size={13} />{t('inputFiles')}</button>
+          <button className="quiet-button" type="button" onClick={() => setInputs([...inputs, { name: '', uri: '' }])}><Link2 size={13} />{t('inputLink')}</button>
+        </div>
+      </fieldset>
       {definitionsError && <FormError error={definitionsError} />}
       {mutation.error && <FormError error={mutation.error} />}
-      <div className="form-actions"><button type="button" onClick={() => onOpenChange(false)}>{t('cancel')}</button><button className="primary-button" disabled={mutation.isPending || (!definition && availableDefinitions.length === 0)}>{t('openWork')}</button></div>
+      <div className="form-actions"><button type="button" onClick={() => onOpenChange(false)}>{t('cancel')}</button><button className="primary-button" disabled={duplicate || mutation.isPending || (!definition && availableDefinitions.length === 0)}>{t('openWork')}</button></div>
     </form>}
   </Modal>
 }

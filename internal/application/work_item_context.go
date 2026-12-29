@@ -81,7 +81,7 @@ func boundedPage[T any](items []T, limit int) Page[T] {
 // addressable after it leaves the open candidate set.
 type WorkItemExecutionContext struct {
 	RecoveryTaskIDs         []domain.TaskID            `json:"recovery_task_ids"`
-	WorkItem                domain.WorkItem            `json:"work_item"`
+	WorkItem                ContextWorkItem            `json:"work_item"`
 	Definition              DefinitionExecutionContext `json:"definition"`
 	Tasks                   []domain.Task              `json:"tasks"`
 	Relations               []domain.TaskRelation      `json:"relations"`
@@ -185,7 +185,7 @@ func (s *Service) GetWorkItemExecutionContext(
 			recoveryTaskIDs = append(recoveryTaskIDs, task.ID)
 		}
 		result = WorkItemExecutionContext{
-			RecoveryTaskIDs: recoveryTaskIDs, WorkItem: normalizeWorkItemCollections(workItem), Definition: normalizeDefinitionContext(definition),
+			RecoveryTaskIDs: recoveryTaskIDs, WorkItem: contextWorkItem(workItem, artifacts), Definition: normalizeDefinitionContext(definition),
 			Tasks: normalizeTasks(tasks), Relations: relations, Claims: claims, ActiveClaims: activeClaims,
 			CoordinationClaims: coordinationClaims, ActiveCoordinationClaim: activeCoordination, Artifacts: committedArtifacts,
 		}

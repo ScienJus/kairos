@@ -125,8 +125,35 @@ async function request<T>(path: string, identity?: Identity, init?: RequestInit)
 
 const pendingCreationKeys = new Map<string, string>()
 
-async function createResource<T>(path: string, identity: Identity, body?: string): Promise<T> {
-  const requestKey = JSON.stringify([identity.kind, identity.id, identity.role, path, body ?? ''])
+// A retry with the same files must reuse its key even though the browser
+// creates a new multipart boundary. A new selection gets its own identity.
+const selectedFileIDs = new WeakMap<File, string>()
+
+function workItemBody(input: CreateWorkItemInput): string | FormData {
+  if (!input.inputs?.some(item => 'file' in item)) return JSON.stringify(input)
+  const form = new FormData()
+  const inputs = input.inputs.map((item, index) => {
+    if (!('file' in item)) return item
+    const file = `file${index}`
+    form.set(file, item.file)
+    return { name: item.name, file }
+  })
+  form.set('work_item', JSON.stringify({ ...input, inputs }))
+  return form
+}
+
+function creationKey(body?: string | FormData) {
+  if (!(body instanceof FormData)) return body ?? ''
+  return Array.from(body.values(), value => {
+    if (typeof value === 'string') return value
+    const id = selectedFileIDs.get(value) ?? crypto.randomUUID()
+    selectedFileIDs.set(value, id)
+    return id
+  })
+}
+
+async function createResource<T>(path: string, identity: Identity, body?: string | FormData): Promise<T> {
+  const requestKey = JSON.stringify([identity.kind, identity.id, identity.role, path, creationKey(body)])
   const operationID = pendingCreationKeys.get(requestKey) ?? crypto.randomUUID()
   pendingCreationKeys.set(requestKey, operationID)
   try {
@@ -195,7 +222,7 @@ export const api = {
     const { id, ...version } = input
     return request<WorkflowDefinition>(`/api/v1/definitions/workflows/${encodeURIComponent(id)}/versions`, identity, { method: 'POST', body: JSON.stringify(version) })
   },
-  createWorkItem: (identity: Identity, input: CreateWorkItemInput) => createResource<WorkItem>('/api/v1/work-items', identity, JSON.stringify(input)),
+  createWorkItem: (identity: Identity, input: CreateWorkItemInput) => createResource<WorkItem>('/api/v1/work-items', identity, workItemBody(input)),
   createTask: (identity: Identity, workItemID: string, input: TaskDraftInput) => createResource<Task>(`/api/v1/work-items/${workItemID}/tasks`, identity, JSON.stringify(input)),
   submitBlackboardCompletion: (identity: Identity, workItemID: string, result: string) => request<WorkItem>(`/api/v1/work-items/${workItemID}/completion`, identity, {
     method: 'POST', body: JSON.stringify({ result }),

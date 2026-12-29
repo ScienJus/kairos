@@ -3587,6 +3587,7 @@ func (r *testRepository) ListArtifacts(filter ArtifactFilter) ([]domain.Artifact
 	for _, artifact := range r.artifacts {
 		if artifact.WorkItemID == filter.WorkItemID &&
 			(filter.TaskID == "" || artifact.TaskID == filter.TaskID) &&
+			(!filter.InputsOnly || artifact.IsWorkItemInput()) &&
 			(!filter.SubmittedOnly || artifact.SubmissionID != nil) {
 			result = append(result, artifact)
 		}

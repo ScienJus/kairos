@@ -647,6 +647,11 @@ func (h *Handler) findWork(writer http.ResponseWriter, request *http.Request) {
 }
 
 type createWorkItemRequest struct {
+	Inputs []struct {
+		Name string  `json:"name"`
+		URI  *string `json:"uri"`
+		File *string `json:"file"`
+	} `json:"inputs"`
 	DefinitionID       domain.DefinitionID           `json:"definition_id"`
 	Mode               domain.CoordinationMode       `json:"mode"`
 	Title              string                        `json:"title"`
@@ -664,12 +669,65 @@ func (h *Handler) createWorkItem(writer http.ResponseWriter, request *http.Reque
 		return
 	}
 	var body createWorkItemRequest
+	media, _, _ := mime.ParseMediaType(request.Header.Get("Content-Type"))
+	multipart := media == "multipart/form-data"
+	if multipart {
+		if !h.parseArtifactForm(writer, request) {
+			return
+		}
+		defer request.MultipartForm.RemoveAll()
+		fields := request.MultipartForm.Value
+		if len(fields) != 1 || len(fields["work_item"]) != 1 {
+			writeError(writer, fmt.Errorf("%w: expected one work_item JSON field", application.ErrInvalidCommand))
+			return
+		}
+		request.Body = io.NopCloser(strings.NewReader(fields["work_item"][0]))
+	}
 	if !decodeRequest(writer, request, &body) {
 		return
 	}
+	// Bound the number of file handles before opening any multipart parts.
+	if len(body.Inputs) > application.MaxWorkItemInputs {
+		writeError(writer, fmt.Errorf("%w: at most %d work item inputs are allowed", application.ErrInvalidCommand, application.MaxWorkItemInputs))
+		return
+	}
+	inputs := make([]application.WorkItemInputSpec, len(body.Inputs))
+	used := make(map[string]bool)
+	var total int64
+	for i, input := range body.Inputs {
+		inputs[i].Name = input.Name
+		if input.URI != nil && input.File == nil {
+			inputs[i].URI = *input.URI
+			continue
+		}
+		if !multipart || input.File == nil || input.URI != nil || *input.File == "work_item" || used[*input.File] || len(request.MultipartForm.File[*input.File]) != 1 {
+			writeError(writer, fmt.Errorf("%w: input %q requires one URI or a distinct uploaded file", application.ErrInvalidCommand, input.Name))
+			return
+		}
+		used[*input.File] = true
+		header := request.MultipartForm.File[*input.File][0]
+		if header.Size > h.maxArtifactUploadBytes-total {
+			writeJSON(writer, http.StatusRequestEntityTooLarge, errorResponse{Error: apiError{
+				Code: "artifact_too_large", Message: fmt.Sprintf("input files exceed %d bytes in total", h.maxArtifactUploadBytes),
+			}})
+			return
+		}
+		total += header.Size
+		file, err := header.Open()
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		defer file.Close()
+		inputs[i].File = file
+	}
+	if multipart && len(used) != len(request.MultipartForm.File) {
+		writeError(writer, fmt.Errorf("%w: unexpected input file", application.ErrInvalidCommand))
+		return
+	}
 	created, err := h.service.CreateWorkItem(request.Context(), application.CreateWorkItemCommand{
-		Definition: domain.DefinitionBinding{ID: body.DefinitionID, Mode: body.Mode},
-		Identity:   actor, OperationID: operationID(request),
+		Definition: domain.DefinitionBinding{ID: body.DefinitionID, Mode: body.Mode}, Inputs: inputs,
+		Identity: actor, OperationID: operationID(request),
 		Title: body.Title, Goal: body.Goal, Context: body.Context,
 		Constraints: body.Constraints, AcceptanceCriteria: body.AcceptanceCriteria, AcceptanceMode: body.AcceptanceMode, Tags: body.Tags,
 	})
@@ -1050,16 +1108,7 @@ func (h *Handler) uploadArtifact(writer http.ResponseWriter, request *http.Reque
 	if !ok {
 		return
 	}
-	request.Body = http.MaxBytesReader(writer, request.Body, h.maxArtifactUploadBytes+artifactMultipartOverheadBytes)
-	if err := request.ParseMultipartForm(1 << 20); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			writeJSON(writer, http.StatusRequestEntityTooLarge, errorResponse{Error: apiError{
-				Code: "artifact_too_large", Message: fmt.Sprintf("artifact upload exceeds %d bytes", h.maxArtifactUploadBytes),
-			}})
-			return
-		}
-		writeError(writer, application.ErrInvalidCommand)
+	if !h.parseArtifactForm(writer, request) {
 		return
 	}
 	defer request.MultipartForm.RemoveAll()
@@ -1379,4 +1428,20 @@ func (h *Handler) startOverWorkflow(writer http.ResponseWriter, request *http.Re
 		return
 	}
 	writeJSON(writer, http.StatusCreated, dataResponse{Data: work})
+}
+
+func (h *Handler) parseArtifactForm(writer http.ResponseWriter, request *http.Request) bool {
+	request.Body = http.MaxBytesReader(writer, request.Body, h.maxArtifactUploadBytes+artifactMultipartOverheadBytes)
+	if err := request.ParseMultipartForm(1 << 20); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeJSON(writer, http.StatusRequestEntityTooLarge, errorResponse{Error: apiError{
+				Code: "artifact_too_large", Message: fmt.Sprintf("artifact upload exceeds %d bytes", h.maxArtifactUploadBytes),
+			}})
+			return false
+		}
+		writeError(writer, application.ErrInvalidCommand)
+		return false
+	}
+	return true
 }

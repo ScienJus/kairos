@@ -4,6 +4,14 @@ A result such as “implementation completed” is useful, but it is not the imp
 
 Kairos calls that concrete deliverable an Artifact. A Submission explains the outcome; its Artifacts make the outcome inspectable after the original session is gone.
 
+## WorkItem Inputs
+
+An input is a named Artifact supplied when creating a Workflow or Blackboard WorkItem. Every Task and coordination decision can consult the same originals, including the first executor before any Submission exists. Inputs and the WorkItem become visible together.
+
+Input names are unique within the WorkItem. Their references are immutable and have no Task, Claim or Submission. The managed store retains uploaded bytes. An external URI identifies material controlled by its owner, so use a versioned URI when reproducibility matters. Inputs cannot satisfy a Task's delivery requirements.
+
+Retries and Continue keep the same inputs. Start over assigns new Artifact IDs in the new WorkItem and reuses the same managed bytes or external references. This keeps each executor within its own WorkItem scope.
+
 ## Declaring the Expected Deliverable
 
 A Workflow Task Definition may declare named Artifact requirements. The name is the stable contract key and the description tells the executor what to deliver. Every declared name must appear once in a successful Submission; additional Artifacts are allowed.
@@ -14,7 +22,7 @@ Kairos deliberately does not encode media type, file format, count range, or sto
 
 ## From Creation to Submission
 
-An executor may create an Artifact only under an active Task Claim. It can either:
+An executor needs an active Task Claim to create a deliverable. It can either:
 
 - register an absolute URI for a deliverable stored elsewhere; or
 - upload small content to the deployment's managed Artifact Store.
@@ -39,7 +47,7 @@ If Review rejects a report, the rejected file remains attached to that Submissio
 
 The deployment owns one managed Store and the upload, retention, and garbage-collection policy. Managed Artifacts use stable `kairos://` URIs plus digest and size metadata. Large deliverables should live in durable external storage and be registered by absolute URI.
 
-An active Claim protects its staged Artifacts. After the Claim ends, old unsubmitted Artifacts and incomplete upload records may be collected. Submitted Artifacts are retained as work history.
+An active Claim protects its staged Artifacts. After the Claim ends, old staged deliverables and incomplete upload records may be collected. Original inputs and submitted Artifacts are retained as work history.
 
 Exact upload transports, limits, replay behavior, permissions, and defaults are defined in the [API Reference](../api-reference.md) and [OpenAPI](../openapi.yaml).
 

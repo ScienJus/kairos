@@ -1466,6 +1466,7 @@ func forEachSQLRepository(
 		repository := open(t)
 		if _, err := repository.db.ExecContext(context.Background(), `
 			TRUNCATE TABLE
+				artifact_blobs,
 				idempotency_records,
 				work_item_events,
 				claims,

@@ -22,6 +22,26 @@ function renderModal(client = new QueryClient({ defaultOptions: { queries: { ret
 }
 
 describe('Create Work modal', () => {
+  it('supports files and named links, requires unique names and removes drafts', async () => {
+    vi.spyOn(api, 'listBlackboardDefinitions').mockResolvedValue({ data: [], next_cursor: null })
+    vi.spyOn(api, 'listWorkflowDefinitions').mockResolvedValue({ data: [{ id: 'def', name: 'Release', version: 1, description: '', suggested_tags: [], agent_instructions: '', graph: { tasks: [], start_task_ids: [], relations: [], max_task_instances_per_node: 3 } }], next_cursor: null })
+    const create = vi.spyOn(api, 'createWorkItem').mockReturnValue(new Promise(() => {}))
+    renderModal()
+    await screen.findByText(/Release · v1/)
+    fireEvent.change(screen.getByRole('combobox', { name: /definition/i }), { target: { value: 'def|workflow' } })
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Inputs' } })
+    fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Use materials' } })
+    const file = new File(['原文'], 'brief.txt')
+    fireEvent.change(screen.getByLabelText('Add files'), { target: { files: [file, file] } })
+    expect(screen.getByText('Give each input a unique name.')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove input 2' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add URI' }))
+    fireEvent.change(screen.getByLabelText('Name 2'), { target: { value: 'Notes' } })
+    fireEvent.change(screen.getByLabelText('URI 2'), { target: { value: 'https://example.test' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Open work' }))
+    await waitFor(() => expect(create).toHaveBeenCalledWith(identity, expect.objectContaining({ inputs: [{ name: 'brief.txt', file }, { name: 'Notes', uri: 'https://example.test' }] })))
+  })
+
   it('loads the latest version for each Definition ID', async () => {
     const blackboards = vi.spyOn(api, 'listBlackboardDefinitions').mockResolvedValue({ data: [], next_cursor: null })
     const workflows = vi.spyOn(api, 'listWorkflowDefinitions').mockResolvedValue({ data: [], next_cursor: null })

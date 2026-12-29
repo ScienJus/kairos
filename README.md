@@ -88,6 +88,7 @@ Implemented:
 
 - Workflow and Blackboard semantics with SQLite and PostgreSQL persistence;
 - Trusted and Authenticated Modes, Identity Tokens, Admin Human, and Executor Credentials;
+- [WorkItem inputs](docs/api-reference.md#artifacts) for sharing files and URI references with every Workflow or Blackboard executor.
 - HTTP, MCP, idempotent resource creation, and managed/external-URI Artifacts with [MCP reads for managed files](docs/api-reference.md#mcp-tools);
 - Human console with Identity Token management, Workflow recovery, Blackboard acceptance, and WorkItem cancellation;
 - Agent Daemon continuous scheduling, [local Codex and Claude Code adapters](internal/daemon/cliadapter/README.md), [Daemon fleet counts, status filters, dispatch history and cross-instance health trends](docs/api-reference.md#daemon-platform-observation), and isolated E2E examples.

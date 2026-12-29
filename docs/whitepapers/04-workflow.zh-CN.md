@@ -69,7 +69,7 @@ Review 作用于当前 Submission。需审核时，提交结束 Claim 并进入 
 Workflow 失败后有两种 Human 恢复路径：
 
 - **继续执行**：保留当前 WorkItem、成功分支和历史，为当前失败或中断的工作创建替代 Task 实例；
-- **从头执行**：使用同一 Definition 版本和原始目标创建新 WorkItem，只携带有界失败摘要与 Human 说明。
+- **从头执行**：使用同一 Definition 版本和原始目标创建新 WorkItem，复用[原始输入](09-artifacts.zh-CN.md#workitem-原始输入)，携带有界失败摘要与 Human 说明。
 
 两种路径都不复活旧 Claim，也不提供任意阶段回放。重试指引、实例上限、响应与冲突语义见 [API 参考](../api-reference.zh-CN.md)。
 

@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ type CreateWorkItemCommand struct {
 	AcceptanceCriteria string
 	AcceptanceMode     domain.WorkItemAcceptanceMode
 	Tags               []string
+	Inputs             []WorkItemInputSpec `json:",omitempty"`
 }
 
 // CreateWorkItem resolves the latest version and binds the WorkItem to it.
@@ -43,9 +45,26 @@ func (s *Service) CreateWorkItem(ctx context.Context, command CreateWorkItemComm
 		return domain.WorkItem{}, invalidCommand("unsupported acceptance mode %q", command.AcceptanceMode)
 	}
 
-	var created domain.WorkItem
-	err := s.replayableCreate(ctx, command.Identity, command.OperationID, "create_work_item", command, &created, func(store WriteStore) error {
-		var workflow *domain.WorkflowDefinition
+	if command.Identity.Executor != nil {
+		return domain.WorkItem{}, ErrForbidden
+	}
+	inputs, uploads, err := s.prepareWorkItemInputs(command)
+	if err != nil {
+		return domain.WorkItem{}, err
+	}
+
+	// Resolve the immutable Definition once, before registering any files.
+	// Without files this runs in the normal creation transaction.
+	var workflow *domain.WorkflowDefinition
+	var workItem domain.WorkItem
+	prepare := func(store WriteStore) error {
+		if len(uploads) > 0 {
+			// Leave existing operations to replayableCreate. Retrying must not
+			// write another copy or require the latest Definition to be valid.
+			if _, err := store.GetIdempotencyRecord(command.Identity.Actor, command.OperationID); !errors.Is(err, ErrNotFound) {
+				return err
+			}
+		}
 		var binding domain.DefinitionBinding
 		switch command.Definition.Mode {
 		case domain.CoordinationModeWorkflow:
@@ -76,7 +95,7 @@ func (s *Service) CreateWorkItem(ctx context.Context, command CreateWorkItemComm
 			return err
 		}
 		now := s.clock.Now()
-		workItem := domain.WorkItem{
+		workItem = domain.WorkItem{
 			ID:                 domain.WorkItemID(id),
 			Definition:         binding,
 			Status:             domain.WorkItemStatusOpen,
@@ -93,8 +112,41 @@ func (s *Service) CreateWorkItem(ctx context.Context, command CreateWorkItemComm
 		if err := workItem.Validate(); err != nil {
 			return err
 		}
+		return s.registerInputBlobs(store, uploads)
+	}
+
+	if len(uploads) > 0 {
+		// Exclude GC while the registered blobs have no committed references.
+		s.artifactStoreMu.Lock()
+		defer s.artifactStoreMu.Unlock()
+		if s.artifactStore == nil {
+			return domain.WorkItem{}, invalidCommand("artifact store is not configured")
+		}
+		if err := s.repository.Update(ctx, prepare); err != nil {
+			return domain.WorkItem{}, err
+		}
+		if workItem.ID != "" {
+			if err := s.writeInputFiles(ctx, uploads); err != nil {
+				return domain.WorkItem{}, err
+			}
+		}
+	}
+
+	request := struct {
+		CreateWorkItemCommand
+		Uploads []inputUpload `json:",omitempty"`
+	}{command, uploads}
+	err = s.replayableCreate(ctx, command.Identity, command.OperationID, "create_work_item", request, &workItem, func(store WriteStore) error {
+		if len(uploads) == 0 {
+			if err := prepare(store); err != nil {
+				return err
+			}
+		}
 		if err := store.CreateWorkItem(workItem); err != nil {
 			return fmt.Errorf("create work item: %w", err)
+		}
+		if err := s.createWorkItemInputs(store, workItem, inputs); err != nil {
+			return err
 		}
 		actor := command.Identity.Actor
 		if err := s.appendEvent(store, workItem.ID, nil, domain.WorkItemEventWorkItemCreated, string(workItem.ID), &actor, ""); err != nil {
@@ -107,13 +159,12 @@ func (s *Service) CreateWorkItem(ctx context.Context, command CreateWorkItemComm
 			}
 		}
 
-		created = workItem
 		return nil
 	})
 	if err != nil {
 		return domain.WorkItem{}, err
 	}
-	return created, nil
+	return workItem, nil
 }
 
 func (s *Service) newWorkflowTask(

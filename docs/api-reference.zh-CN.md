@@ -141,7 +141,7 @@ Definition ID 只允许小写 ASCII 字母、数字和连字符。创建 ID 时�
 
 `continue` 保留原 WorkItem、成功分支、汇合和审核，并为当前失败/中断工作创建替代 Task。`start-over` 使用同一 Definition 版本和原始目标创建新 WorkItem，并保留来源引用。
 
-两者都不复活旧 Claim、不回放任意阶段、不自动复制旧 Artifact、Review 或外部副作用。Human 应在说明中写明新执行者需要的外部成果。恢复是 WorkItem 操作，没有独立 Task 重试管理接口。
+两者都不复活旧 Claim、不回放任意阶段、不自动复制旧任务产物、Review 或外部副作用。Human 应在说明中写明新执行者需要的外部成果。恢复是 WorkItem 操作，没有独立 Task 重试管理接口。
 
 ### Blackboard 完成
 
@@ -163,13 +163,27 @@ Agent 在处理 `empty_blackboard`、`blackboard_completion` 或 `work_item_acce
 
 ### Artifact
 
+**WorkItem 原始输入**。`POST /work-items` 可带 `inputs`，最多 64 份，名称去除首尾空白后必须非空且唯一。外部引用可用 JSON 提交，如 `"inputs":[{"name":"spec","uri":"https://example.org/spec"}]`。URI 必须为绝对 URI，不能使用托管协议。Kairos 只保存引用，不访问外部地址。
+
+有文件时改用 multipart。唯一的 `work_item` 文本字段存放上述 JSON，每个 `file` 指向一个独立的文件字段，可混用 URI。必须提供 `Idempotency-Key`，重试时保持参数和内容一致。同名文件内容变化也会冲突。文件总大小受 `KAIROS_ARTIFACT_MAX_UPLOAD_BYTES` 限制（默认 16 MiB），另有 1 MiB 用于 multipart 封装，JSON 本身最多 1 MiB。Kairos 校验 WorkItem 和 Definition 后才写入托管文件。WorkItem、原始输入和起始任务一起生效。
+
+```sh
+curl "$KAIROS_URL/api/v1/work-items" -H "Authorization: Bearer $TOKEN" \
+  -H "Idempotency-Key: brief-01" -F 'source=@brief.md' \
+  --form-string 'work_item={"definition_id":"demo","mode":"blackboard","title":"核对","goal":"检查证据","inputs":[{"name":"brief","file":"source"},{"name":"spec","uri":"https://example.org/spec"}]}'
+```
+
+HTTP 和 MCP 的两种上下文都返回 `work_item.inputs`，元素为 `{id,name,uri}`，无输入时为 `[]`。将 ID 传给 `GET /artifacts/{id}/content` 或 `read_artifact` 即可读取托管文件。重试与 Continue 保留原 ID，Start over 创建新 ID 指向相同 URI。输入不计入交付历史，也不能作为产物提交。参见 [Artifact 模型](whitepapers/09-artifacts.zh-CN.md#workitem-原始输入)。
+
+**任务产物**。
+
 HTTP `GET /tasks/{id}/context` 与 MCP `get_task_context` 使用 `staged_artifacts`、`input_artifacts`、`shared_artifacts`，替代旧的扁平 `artifacts` 字段。暂存列表只包含当前执行者拥有的 Active Claim 的未提交产物，Task Executor Credential 也可读取其绑定 Claim 的暂存元数据（内容下载仍要求已提交）；输入与共享列表按 Submission 分组，包含 `task_id`、`submission_id`、`submitted_at`、`review_status` 和 `artifacts`。`review_status` 为 `none`（未请求审核）、`pending`、`approved` 或 `rejected`。Workflow 只填充直接输入列表，Blackboard 只填充共享历史列表；空集合均为 `[]`。历史与输入的区别见 [Artifact 模型](whitepapers/09-artifacts.zh-CN.md#后续协作者能看到什么)。WorkItem Context 和产物列表接口仍保留所有已提交历史；查看者 Task Detail 的 `artifacts` 也保持不变。
 
 Workflow Task Definition 可以声明必交 Artifact 名称与说明。执行者可以登记绝对外部 URI，或上传到唯一托管 Store，再在 `submit_task.artifact_ids` 中提交。暂存 Artifact 只属于创建它的 Claim，已提交 Artifact 对整个 WorkItem 可见。
 
-托管上传使用稳定 `kairos://` URI、SHA-256 digest 和先登记后写文件的恢复流程。未提交 Artifact、pending 上传和已完成的幂等重放记录按 retention 回收；已提交 Artifact 不由该生命周期删除。大文件应使用外部持久存储并登记 URI。
+托管上传使用稳定 `kairos://` URI、SHA-256 digest 和先登记后写文件的恢复流程。无引用的 Blob、过期暂存产物、pending 上传和已完成的幂等重放记录按 retention 回收；已提交 Artifact 不由该生命周期删除。大文件应使用外部持久存储并登记 URI。
 
-控制台可在 Task 和 WorkItem 产物历史中按需预览不超过 256 KiB 的托管 UTF-8 文本，支持 Markdown 渲染（含表格、任务列表）与原文切换。预览复用现有认证内容接口，关闭或读取超限时取消请求。这是浏览器预览上限，不改变上传或下载限制。过大或非文本文件仍可下载，外部 URI Artifact 保留为链接。预览忽略原始 HTML 和图片，只启用绝对 HTTP(S) 链接。
+控制台可在原始输入、Task 和 WorkItem 产物历史中按需预览不超过 256 KiB 的托管 UTF-8 文本，支持 Markdown 渲染（含表格、任务列表）与原文切换。预览复用现有认证内容接口，关闭或读取超限时取消请求。这是浏览器预览上限，不改变上传或下载限制。过大或非文本文件仍可下载，外部 URI Artifact 保留为链接。预览忽略原始 HTML 和图片，只启用绝对 HTTP(S) 链接。
 
 ## 关键上限
 
@@ -228,7 +242,7 @@ MCP 与 HTTP 复用身份解析和应用层授权。身份来自传输层，不�
 
 `read_artifact` 接受上下文中的 `artifact_id` 和可选的字节偏移量 `offset`（默认 0）。每次最多读取 8 KiB 原始字节，结果在 `content` 中。每段按自己的 `encoding` 解码。有效且不含 NUL 的 UTF-8 文本返回 `utf-8`，其他内容返回标准 `base64`。把 `next_offset` 作为下一次的 `offset`，直到其值为 `null`。空文件返回空文本。偏移量为负数，或非零偏移量达到或超过文件长度时，工具返回错误。
 
-每次读取都复用 HTTP 下载的授权规则。Task 与 Coordination Executor Token 只能在 Claim 有效期间读取绑定 WorkItem 内已提交的托管文件。暂存文件仅允许持有该活跃 Claim 的普通身份读取。Kairos 不代为访问外部 URI。
+每次读取都复用 HTTP 下载的授权规则。Task 与 Coordination Executor Token 只能在 Claim 有效期间读取绑定 WorkItem 内的托管原始输入和已提交文件。暂存文件仅允许持有该活跃 Claim 的普通身份读取。Kairos 不代为访问外部 URI。
 
 `upload_artifact` 接受不带 data URI 前缀的标准 Base64，只适合小文件；大文件应通过 `create_artifact` 登记持久外部 URI。
 

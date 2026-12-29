@@ -384,28 +384,17 @@ func (s *sqlStore) ListCoordinationClaims(workItemID domain.WorkItemID) ([]domai
 }
 
 func (s *sqlStore) GetArtifact(id domain.ArtifactID) (domain.Artifact, error) {
-	var artifact domain.Artifact
-	var submissionID sql.NullString
-	var createdAt scannedTime
-	if err := s.queryRow(`
+	return scanArtifact(s.queryRow(`
 		SELECT id, work_item_id, task_id, claim_id, submission_id, name, uri, created_at
-		FROM artifacts WHERE id = ?`, id).Scan(
-		&artifact.ID, &artifact.WorkItemID, &artifact.TaskID, &artifact.ClaimID,
-		&submissionID, &artifact.Name, &artifact.URI, &createdAt,
-	); err != nil {
-		return domain.Artifact{}, normalizeError(err)
-	}
-	if submissionID.Valid {
-		value := domain.SubmissionID(submissionID.String)
-		artifact.SubmissionID = &value
-	}
-	artifact.CreatedAt = createdAt.Time
-	return artifact, nil
+		FROM artifacts WHERE id = ?`, id))
 }
 
 func (s *sqlStore) ListArtifacts(filter application.ArtifactFilter) ([]domain.Artifact, error) {
 	conditions := []string{"work_item_id = ?"}
 	args := []any{filter.WorkItemID}
+	if filter.InputsOnly {
+		conditions = append(conditions, "task_id IS NULL")
+	}
 	if filter.SubmittedOnly {
 		conditions = append(conditions, "submission_id IS NOT NULL")
 	}
@@ -432,20 +421,10 @@ func (s *sqlStore) ListArtifacts(filter application.ArtifactFilter) ([]domain.Ar
 	defer rows.Close()
 	result := make([]domain.Artifact, 0)
 	for rows.Next() {
-		var artifact domain.Artifact
-		var submissionID sql.NullString
-		var createdAt scannedTime
-		if err := rows.Scan(
-			&artifact.ID, &artifact.WorkItemID, &artifact.TaskID, &artifact.ClaimID,
-			&submissionID, &artifact.Name, &artifact.URI, &createdAt,
-		); err != nil {
-			return nil, normalizeError(err)
+		artifact, err := scanArtifact(rows)
+		if err != nil {
+			return nil, err
 		}
-		if submissionID.Valid {
-			value := domain.SubmissionID(submissionID.String)
-			artifact.SubmissionID = &value
-		}
-		artifact.CreatedAt = createdAt.Time
 		result = append(result, artifact)
 	}
 	return result, normalizeError(rows.Err())
@@ -523,14 +502,16 @@ type artifactScanner interface {
 
 func scanArtifact(scanner artifactScanner) (domain.Artifact, error) {
 	var artifact domain.Artifact
-	var submissionID sql.NullString
+	var taskID, claimID, submissionID sql.NullString
 	var createdAt scannedTime
 	if err := scanner.Scan(
-		&artifact.ID, &artifact.WorkItemID, &artifact.TaskID, &artifact.ClaimID,
+		&artifact.ID, &artifact.WorkItemID, &taskID, &claimID,
 		&submissionID, &artifact.Name, &artifact.URI, &createdAt,
 	); err != nil {
 		return domain.Artifact{}, normalizeError(err)
 	}
+	artifact.TaskID = domain.TaskID(taskID.String)
+	artifact.ClaimID = domain.ClaimID(claimID.String)
 	if submissionID.Valid {
 		value := domain.SubmissionID(submissionID.String)
 		artifact.SubmissionID = &value
@@ -1481,7 +1462,7 @@ func (s *sqlStore) CreateArtifact(value domain.Artifact) error {
 	_, err := s.exec(`
 		INSERT INTO artifacts
 			(id, work_item_id, task_id, claim_id, submission_id, name, uri, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?)`,
 		value.ID, value.WorkItemID, value.TaskID, value.ClaimID,
 		nullString(value.SubmissionID), value.Name, value.URI, databaseTime(value.CreatedAt), databaseTime(value.CreatedAt),
 	)
@@ -1505,7 +1486,7 @@ func (s *sqlStore) SaveArtifact(value domain.Artifact, updatedAt time.Time) erro
 }
 
 func (s *sqlStore) DeleteArtifact(id domain.ArtifactID) error {
-	result, err := s.exec("DELETE FROM artifacts WHERE id = ? AND submission_id IS NULL", id)
+	result, err := s.exec("DELETE FROM artifacts WHERE id = ? AND task_id IS NOT NULL AND submission_id IS NULL", id)
 	if err != nil {
 		return err
 	}

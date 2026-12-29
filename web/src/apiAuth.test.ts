@@ -154,6 +154,27 @@ describe('API authentication transport', () => {
     expect(keys[2]).not.toBe(keys[1])
   })
 
+  it('preserves multipart keys across retries and separates different files with the same name', async () => {
+    configureAuthenticationMode('trusted')
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('lost response'))
+    const input = {
+      definition_id: 'engineering', mode: 'blackboard' as const, title: 'Brief', goal: 'Use inputs',
+      context: '', constraints: '', acceptance_criteria: '', acceptance_mode: 'none' as const, tags: [],
+      inputs: [{ name: 'brief', file: new File(['abc'], 'brief.txt') }, { name: 'ref', uri: 'urn:test' }],
+    }
+    await expect(api.createWorkItem(trustedIdentity, input)).rejects.toThrow('lost response')
+    await expect(api.createWorkItem(trustedIdentity, input)).rejects.toThrow('lost response')
+    input.inputs[0].file = new File(['xyz'], 'brief.txt')
+    await expect(api.createWorkItem(trustedIdentity, input)).rejects.toThrow('lost response')
+    const keys = fetchMock.mock.calls.map(call => new Headers(call[1]?.headers).get('Idempotency-Key'))
+    expect(keys[0]).toBeTruthy()
+    expect(keys[1]).toBe(keys[0])
+    expect(keys[2]).not.toBe(keys[1])
+    const body = fetchMock.mock.calls[0][1]!.body as FormData
+    expect(JSON.parse(String(body.get('work_item'))).inputs).toEqual([{ name: 'brief', file: 'file0' }, { name: 'ref', uri: 'urn:test' }])
+    expect((body.get('file0') as File).size).toBe(3)
+  })
+
   it('encodes repeated WorkItem status filters with its cursor', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ data: [], next_cursor: null }), {
       status: 200, headers: { 'Content-Type': 'application/json' },

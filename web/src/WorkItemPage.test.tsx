@@ -36,7 +36,7 @@ function completedTask(): Task {
 
 function context(item: WorkItem, tasks: Task[] = []): WorkItemContext {
   return {
-    work_item: item,
+    work_item: { ...item, inputs: [] },
     recovery_task_ids: tasks.filter(task => task.status === 'failed' && !tasks.some(next => next.retry_of_task_id === task.id)).map(task => task.id),
     definition: { name: 'Article collaboration', description: '', agent_instructions: '', suggested_tags: [] },
     tasks: tasks, relations: [], claims: [], active_claims: [], coordination_claims: [], active_coordination_claim: null, artifacts: [],
@@ -55,6 +55,17 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear() })
 
 describe('WorkItem lifecycle actions', () => {
+  it('shows original inputs independently of task history', async () => {
+    const view = context(workItem())
+    view.work_item.inputs = [{ id: 'brief', name: 'Brief', uri: 'https://example.test/brief' }, { id: 'file', name: 'Data', uri: 'kairos://blobs/uploads/sample' }]
+    vi.spyOn(api, 'getWorkItem').mockResolvedValue(view)
+    renderPage()
+    await userEvent.click(await screen.findByText('WorkItem inputs (2)'))
+    expect(screen.getByRole('link', { name: /example.test\/brief/ })).toHaveAttribute('href', 'https://example.test/brief')
+    expect(screen.getByRole('button', { name: /Preview.*Data/ })).toBeInTheDocument()
+    expect(screen.queryByText('Artifact history')).not.toBeInTheDocument()
+  })
+
   it('collapses artifact history by default while keeping human acceptance available', async () => {
     const item = workItem({ status: 'awaiting_human_acceptance', acceptance_mode: 'human', result: 'Ready for acceptance.' })
     const tasks = Array.from({ length: 5 }, (_, index) => {
@@ -204,12 +215,13 @@ describe('WorkItem lifecycle actions', () => {
 
 function failedWorkflow(kind: 'workflow_task_instance_limit' | 'execution_failure' = 'workflow_task_instance_limit', count = 10) {
   const value = workItem({ definition: { id: 'delivery', version: 3, mode: 'workflow' }, status: 'failed', failure: { kind, message: 'Guard reached', workflow_task_id: kind === 'execution_failure' ? '' : 'dev', task_instances: kind === 'execution_failure' ? 0 : count, limit: kind === 'execution_failure' ? 0 : count } })
-  vi.spyOn(api, 'getWorkItem').mockResolvedValue(context(value))
+  const view = context(value)
+  vi.spyOn(api, 'getWorkItem').mockResolvedValue(view)
   vi.spyOn(api, 'getWorkflowDefinition').mockResolvedValue({
     id: 'delivery', version: 3, name: 'Delivery', description: '', agent_instructions: '', suggested_tags: [],
     graph: { max_task_instances_per_node: count, start_task_ids: ['dev'], relations: [], tasks: [{ id: 'dev', title: 'Development', description: '', acceptance_criteria: '', executor: 'agent', allowed_roles: [], execution: 'required', review_policy: 'none', default_tags: [], artifacts: [] }] },
   })
-  return value
+  return view.work_item
 }
 
 describe('Workflow failure recovery', () => {

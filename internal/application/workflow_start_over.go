@@ -63,6 +63,13 @@ func (s *Service) StartOverWorkflow(ctx context.Context, command StartOverWorkfl
 		if err := store.CreateWorkItem(work); err != nil {
 			return err
 		}
+		inputs, err := store.ListArtifacts(ArtifactFilter{WorkItemID: source.ID, InputsOnly: true})
+		if err != nil {
+			return fmt.Errorf("list original inputs: %w", err)
+		}
+		if err := s.createWorkItemInputs(store, work, inputs); err != nil {
+			return err
+		}
 		actor := command.Identity.Actor
 		if err := s.appendEvent(store, work.ID, nil, domain.WorkItemEventWorkItemCreated, string(work.ID), &actor, "started over from work item "+string(source.ID)); err != nil {
 			return err

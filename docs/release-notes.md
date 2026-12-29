@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+### WorkItem inputs
+
+Create a WorkItem with [files and external references](api-reference.md#artifacts). Both execution contexts now include `work_item.inputs`. Existing work returns `[]`. Migration `011_work_item_inputs` preserves Task Artifacts, rebuilds the SQLite Artifact table and changes provenance constraints in PostgreSQL. Follow the backup and single-Core upgrade procedure below. Allow space for the SQLite table and index rebuild.
+
 ### Daemon monitoring
 
 The [observation API](api-reference.md#daemon-platform-observation) adds a fleet overview with counts and status filters, dispatch history and execution health across restarts. Existing Daemons can report unchanged. Restart list and event pagination after upgrading because earlier cursors expire.
