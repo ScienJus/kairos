@@ -24,8 +24,7 @@ func (d ArtifactDefinition) Validate() error {
 	return nil
 }
 
-// Artifact is one immutable deliverable created by a Claim. An Artifact remains
-// staged until it is attached to a Submission.
+// Artifact is an original WorkItem input or a deliverable created by a Claim.
 type Artifact struct {
 	ID         ArtifactID `json:"id"`
 	WorkItemID WorkItemID `json:"work_item_id"`
@@ -38,13 +37,21 @@ type Artifact struct {
 	CreatedAt    time.Time     `json:"created_at"`
 }
 
+// IsWorkItemInput identifies originals with no Task, Claim or Submission.
+func (a Artifact) IsWorkItemInput() bool {
+	return a.TaskID == "" && a.ClaimID == "" && a.SubmissionID == nil
+}
+
 // Validate checks Artifact identity, provenance, and location.
 func (a Artifact) Validate() error {
 	if strings.TrimSpace(string(a.ID)) == "" {
 		return invalid("artifact.id", "is required")
 	}
-	if strings.TrimSpace(string(a.WorkItemID)) == "" || strings.TrimSpace(string(a.TaskID)) == "" || strings.TrimSpace(string(a.ClaimID)) == "" {
-		return invalid("artifact", "work item id, task id, and claim id are required")
+	if strings.TrimSpace(string(a.WorkItemID)) == "" {
+		return invalid("artifact.work_item_id", "is required")
+	}
+	if !a.IsWorkItemInput() && (strings.TrimSpace(string(a.TaskID)) == "" || strings.TrimSpace(string(a.ClaimID)) == "") {
+		return invalid("artifact", "task artifacts require both task and claim ids")
 	}
 	if strings.TrimSpace(a.Name) == "" {
 		return invalid("artifact.name", "is required")

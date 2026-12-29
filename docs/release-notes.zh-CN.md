@@ -4,11 +4,15 @@
 
 ## 未发布
 
+### WorkItem 原始输入
+
+创建工作项时可附加[文件与外部引用](api-reference.zh-CN.md#artifact)。两种执行上下文均新增 `work_item.inputs`，已有工作项返回 `[]`。迁移 `011_work_item_inputs` 保留原有任务产物，重建 SQLite 的 Artifact 表并调整 PostgreSQL 的来源约束。请遵循下方备份与单 Core 升级步骤，为 SQLite 的表和索引重建预留空间。
+
 ### Daemon 运行监控
 
 新增实例总览、全量统计与状态筛选、执行历史、运行健康和按 Agent 汇总的趋势。参见 [API 参考](api-reference.zh-CN.md#daemon-平台观测)。旧版 Daemon 可继续使用原上报协议。升级后从第一页重新加载实例和事件列表，旧游标已失效。
 
-从 `v0.1.0-alpha.1` 升级时先停掉使用同一数据库的所有 Core，备份数据库和托管产物。先启动一个新版 Core，等待自动迁移 `009_daemon_monitor` 和 `010_daemon_slots` 完成。SQLite 和 PostgreSQL 都会为已有事件回填调度 ID 和结果分类并建立索引，同时回填已有实例的并发容量。耗时取决于保留的事件和实例数量。确认 `/healthz` 正常且历史实例可查看后再启动其余新版 Core。避免混用旧 Core 写入。回退时停服并恢复升级前备份及旧二进制，此后写入的数据需另行保留。
+从 `v0.1.0-alpha.1` 升级时先停掉使用同一数据库的所有 Core，备份数据库和托管产物。先启动一个新版 Core，等待自动迁移 `009_daemon_monitor`、`010_daemon_slots` 和 `011_work_item_inputs` 完成。SQLite 和 PostgreSQL 都会为已有事件回填调度 ID 和结果分类并建立索引，同时回填已有实例的并发容量。耗时取决于保留的事件和实例数量。确认 `/healthz` 正常且历史实例可查看后再启动其余新版 Core。避免混用旧 Core 写入。回退时停服并恢复升级前备份及旧二进制，此后写入的数据需另行保留。
 
 ### 首次使用接入
 

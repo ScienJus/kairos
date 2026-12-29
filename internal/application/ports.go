@@ -120,6 +120,7 @@ const (
 	MaxReviewsPerTask                = 64
 	MaxTransitionDecisionsPerTask    = 64
 	MaxArtifactsPerTask              = 64
+	MaxWorkItemInputs                = 64
 )
 
 type Page[T any] struct {
@@ -157,6 +158,7 @@ type ArtifactCursor struct {
 type ArtifactFilter struct {
 	WorkItemID    domain.WorkItemID
 	TaskID        domain.TaskID
+	InputsOnly    bool
 	SubmittedOnly bool
 	Page          PageRequest[ArtifactCursor]
 }

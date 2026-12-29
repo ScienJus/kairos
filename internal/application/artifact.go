@@ -44,17 +44,24 @@ type UploadArtifactCommand struct {
 
 // CreateArtifact registers an external URI. Managed schemes must use UploadArtifact.
 func (s *Service) CreateArtifact(ctx context.Context, command CreateArtifactCommand) (domain.Artifact, error) {
-	parsed, err := url.Parse(strings.TrimSpace(command.URI))
+	if err := s.validateExternalArtifactURI(command.URI); err != nil {
+		return domain.Artifact{}, err
+	}
+	return s.createArtifact(ctx, command)
+}
+
+func (s *Service) validateExternalArtifactURI(uri string) error {
+	parsed, err := url.Parse(strings.TrimSpace(uri))
 	if err != nil || parsed.Scheme == "" {
-		return domain.Artifact{}, invalidCommand("artifact uri must be absolute")
+		return invalidCommand("artifact uri must be absolute")
 	}
 	s.artifactStoreMu.RLock()
 	managed := strings.ToLower(parsed.Scheme) == s.artifactStoreScheme
 	s.artifactStoreMu.RUnlock()
-	if managed {
-		return domain.Artifact{}, invalidCommand("managed artifact scheme %q must be created by upload", parsed.Scheme)
+	if managed || parsed.Scheme == "kairos" {
+		return invalidCommand("managed artifact scheme %q must be created by upload", parsed.Scheme)
 	}
-	return s.createArtifact(ctx, command)
+	return nil
 }
 
 // UploadArtifact reserves durable upload state, writes content to the managed
@@ -135,12 +142,20 @@ func artifactUploadStorageKey(actor domain.ActorRef, operationID string) (string
 	}{Actor: actor, OperationID: operationID})
 }
 
-func verifyUploadDigest(source io.Reader, expected string) error {
+func artifactDigest(source io.Reader) (string, int64, error) {
 	hash := sha256.New()
-	if _, err := io.Copy(hash, source); err != nil {
+	size, err := io.Copy(hash, source)
+	if err != nil {
+		return "", 0, err
+	}
+	return "sha256:" + hex.EncodeToString(hash.Sum(nil)), size, nil
+}
+
+func verifyUploadDigest(source io.Reader, expected string) error {
+	actual, _, err := artifactDigest(source)
+	if err != nil {
 		return fmt.Errorf("read artifact content for idempotency check: %w", err)
 	}
-	actual := "sha256:" + hex.EncodeToString(hash.Sum(nil))
 	if actual != expected {
 		return conflict("operation id was reused with different artifact content")
 	}
@@ -535,7 +550,7 @@ func (s *Service) OpenArtifact(ctx context.Context, artifactID domain.ArtifactID
 		if err := authorizeExecutor(store, identity, credential.ScopedRead, artifact.WorkItemID); err != nil {
 			return err
 		}
-		if artifact.SubmissionID != nil {
+		if artifact.SubmissionID != nil || artifact.IsWorkItemInput() {
 			return nil
 		}
 		if identity.Executor != nil {

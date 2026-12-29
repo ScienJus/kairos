@@ -65,7 +65,7 @@ type BlackboardExecutionContext struct {
 // TaskExecutionContext contains the durable context needed to execute one Task.
 // Task owns its complete Submission, Review, Failure, and Transition histories.
 type TaskExecutionContext struct {
-	WorkItem          domain.WorkItem             `json:"work_item"`
+	WorkItem          ContextWorkItem             `json:"work_item"`
 	Task              domain.Task                 `json:"task"`
 	Claims            []domain.Claim              `json:"claims"`
 	StagedArtifacts   []domain.Artifact           `json:"staged_artifacts"`
@@ -139,12 +139,16 @@ func (s *Service) GetTaskExecutionContext(
 			}
 		}
 
+		inputs, err := store.ListArtifacts(ArtifactFilter{WorkItemID: workItem.ID, InputsOnly: true})
+		if err != nil {
+			return fmt.Errorf("list work item inputs: %w", err)
+		}
 		artifacts, err := store.ListArtifacts(ArtifactFilter{WorkItemID: workItem.ID, TaskID: task.ID})
 		if err != nil {
 			return fmt.Errorf("list task artifacts: %w", err)
 		}
 		result = TaskExecutionContext{
-			WorkItem: workItem, Task: task, Claims: claims,
+			WorkItem: contextWorkItem(workItem, inputs), Task: task, Claims: claims,
 			StagedArtifacts: []domain.Artifact{}, InputArtifacts: []ArtifactSubmission{}, SharedArtifacts: []ArtifactSubmission{},
 		}
 		for _, artifact := range artifacts {
@@ -218,7 +222,6 @@ func (s *Service) GetTaskExecutionContext(
 	if err != nil {
 		return TaskExecutionContext{}, err
 	}
-	result.WorkItem = normalizeWorkItemCollections(result.WorkItem)
 	result.Responsibility, result.Outcome = projectTaskLifecycle(result.Task, result.Claims)
 	result.Task = normalizeTaskCollections(result.Task)
 	if result.ExpectedArtifacts == nil {

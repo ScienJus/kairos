@@ -235,6 +235,9 @@ func TestTrustedMCPBlackboardLifecycle(t *testing.T) {
 	if err := json.Unmarshal(encodedContext, &artifactFields); err != nil {
 		t.Fatal(err)
 	}
+	if taskContext.WorkItem.Inputs == nil || len(taskContext.WorkItem.Inputs) != 0 {
+		t.Fatalf("empty work_item.inputs should be []: %s", encodedContext)
+	}
 	for _, field := range []string{"staged_artifacts", "input_artifacts", "shared_artifacts"} {
 		if string(artifactFields[field]) != "[]" {
 			t.Fatalf("%s = %s, want []", field, artifactFields[field])
@@ -406,7 +409,7 @@ func TestTaskContextViewIncludesOptionalWorkflowRelationGuidance(t *testing.T) {
 
 func TestAuthenticatedMCPRequiresBearerAndUsesManagedIdentity(t *testing.T) {
 	ctx := context.Background()
-	service, repo := newMCPFixture(t)
+	service, repo := newMCPFixtureWithInputs(t, []application.WorkItemInputSpec{{Name: "brief", File: strings.NewReader("original text")}})
 	identityService, err := identity.NewService(repo, mcpClock{}, identity.SecureTokenGenerator{})
 	if err != nil {
 		t.Fatalf("new identity service: %v", err)
@@ -454,7 +457,23 @@ func TestAuthenticatedMCPRequiresBearerAndUsesManagedIdentity(t *testing.T) {
 	t.Cleanup(func() { _ = coordSession.Close() })
 	assertExecutorInstructions(t, coordSession, coordinationExecutorInstructions)
 	assertMCPTools(t, ctx, coordSession, []string{"get_task_context", "get_work_item_context", "read_artifact"})
-	callTool[workItemContextOutput](t, ctx, coordSession, "get_work_item_context", workItemContextInput{WorkItemID: find.Candidates[0].WorkItem.ID})
+	planning := callTool[workItemContextOutput](t, ctx, coordSession, "get_work_item_context", workItemContextInput{WorkItemID: find.Candidates[0].WorkItem.ID})
+	if len(planning.WorkItem.Inputs) != 1 || planning.WorkItem.Inputs[0].Name != "brief" || len(planning.Artifacts) != 0 {
+		t.Fatalf("planning inputs: %+v", planning)
+	}
+	read := readArtifactInput{ArtifactID: string(planning.WorkItem.Inputs[0].ID)}
+	assertOriginal := func(session *mcp.ClientSession) {
+		t.Helper()
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "read_artifact", Arguments: read})
+		if err != nil || result.IsError || len(result.Content) != 1 {
+			t.Fatalf("read original: %+v %v", result, err)
+		}
+		var got readArtifactOutput
+		if err := json.Unmarshal([]byte(result.Content[0].(*mcp.TextContent).Text), &got); err != nil || got.Content != "original text" || got.Encoding != "utf-8" || got.NextOffset != nil {
+			t.Fatalf("input bytes: %+v %v", got, err)
+		}
+	}
+	assertOriginal(coordSession)
 
 	created := callTool[taskOutput](t, ctx, session, "create_blackboard_task", createBlackboardTaskInput{
 		WorkItemID: find.Candidates[0].WorkItem.ID, CoordinationClaimID: planningClaim.Claim.ID, OperationID: "authenticated-plan-1",
@@ -473,7 +492,15 @@ func TestAuthenticatedMCPRequiresBearerAndUsesManagedIdentity(t *testing.T) {
 		"add_blackboard_child_task", "add_blackboard_relation", "create_artifact", "create_blackboard_task",
 		"get_task_context", "get_work_item_context", "read_artifact", "upload_artifact",
 	})
-	callTool[taskContextOutput](t, ctx, taskSession, "get_task_context", taskContextInput{TaskID: created.Task.ID})
+	execution := callTool[taskContextOutput](t, ctx, taskSession, "get_task_context", taskContextInput{TaskID: created.Task.ID})
+	if len(execution.WorkItem.Inputs) != 1 || execution.WorkItem.Inputs[0] != planning.WorkItem.Inputs[0] || len(execution.SharedArtifacts)+len(execution.StagedArtifacts)+len(execution.InputArtifacts) != 0 {
+		t.Fatalf("execution inputs: %+v", execution)
+	}
+	assertOriginal(taskSession)
+	// The planning Claim ended when the first Task was created.
+	if got, err := coordSession.CallTool(ctx, &mcp.CallToolParams{Name: "read_artifact", Arguments: read}); err == nil && !got.IsError {
+		t.Fatal("ended coordination credential retained input access")
+	}
 
 	nativeSession := connectMCP(t, ctx, server.URL, http.Header{"Authorization": {"Bearer " + issued.Token}})
 	t.Cleanup(func() { _ = nativeSession.Close() })
@@ -567,6 +594,11 @@ func TestMCPBlackboardPlanningTools(t *testing.T) {
 
 func newMCPFixture(t *testing.T, acceptanceModes ...domain.WorkItemAcceptanceMode) (*application.Service, *repository.SQLRepository) {
 	t.Helper()
+	return newMCPFixtureWithInputs(t, nil, acceptanceModes...)
+}
+
+func newMCPFixtureWithInputs(t *testing.T, inputs []application.WorkItemInputSpec, acceptanceModes ...domain.WorkItemAcceptanceMode) (*application.Service, *repository.SQLRepository) {
+	t.Helper()
 	ctx := context.Background()
 	repo, err := repository.OpenSQLite(ctx, filepath.Join(t.TempDir(), "mcp.db"))
 	if err != nil {
@@ -601,7 +633,7 @@ func newMCPFixture(t *testing.T, acceptanceModes ...domain.WorkItemAcceptanceMod
 		acceptanceMode = acceptanceModes[0]
 	}
 	_, err = service.CreateWorkItem(ctx, application.CreateWorkItemCommand{
-		Definition: definition.Binding(), Identity: setup,
+		Definition: definition.Binding(), Identity: setup, Inputs: inputs, OperationID: "fixture-work",
 		Title: "MCP end-to-end", Goal: "Prove an agent can plan and execute through MCP.", Tags: []string{"mcp"}, AcceptanceMode: acceptanceMode,
 	})
 	if err != nil {
@@ -688,7 +720,7 @@ func (g *mcpIDs) NewID() string { return fmt.Sprintf("mcp-%d", g.next.Add(1)) }
 
 func TestMCPWorkItemFailureView(t *testing.T) {
 	for _, failure := range []*domain.WorkItemFailure{nil, {Kind: domain.FailureWorkflowTaskInstanceLimit, Message: "节点达到上限", WorkflowTaskID: "dev", TaskInstances: 10, Limit: 10}} {
-		view := workItemLifecycleViewFrom(domain.WorkItem{Failure: failure, WorkflowMaxTaskInstancesPerNode: 20})
+		view := workItemLifecycleViewFrom(application.ContextWorkItem{WorkItem: domain.WorkItem{Failure: failure, WorkflowMaxTaskInstancesPerNode: 20}, Inputs: []application.WorkItemInput{}})
 		data, err := json.Marshal(view)
 		if err != nil {
 			t.Fatal(err)
@@ -696,6 +728,9 @@ func TestMCPWorkItemFailureView(t *testing.T) {
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(data, &fields); err != nil {
 			t.Fatal(err)
+		}
+		if string(fields["inputs"]) != "[]" {
+			t.Fatalf("empty work item inputs: %s", fields["inputs"])
 		}
 		if _, ok := fields["failure"]; !ok {
 			t.Fatal("MCP omits failure field")
@@ -721,8 +756,8 @@ func TestMCPRecoveryContextPreservesOperatorInstructions(t *testing.T) {
 	work := domain.WorkItem{Context: "Original context", StartedOverFromWorkItemID: &source, StartOverContext: "Failure and external references", RecoveryInstructions: notes}
 	previous := domain.TaskID("old-attempt")
 	task := domain.Task{Description: "Original task", RetryOfTaskID: &previous, RetryContext: "Previous attempt failure", RetryInstructions: notes}
-	taskContext := taskContextView(application.TaskExecutionContext{WorkItem: work, Task: task})
-	workContext := workItemContextView(application.WorkItemExecutionContext{WorkItem: work, Tasks: []domain.Task{task}})
+	taskContext := taskContextView(application.TaskExecutionContext{WorkItem: application.ContextWorkItem{WorkItem: work}, Task: task})
+	workContext := workItemContextView(application.WorkItemExecutionContext{WorkItem: application.ContextWorkItem{WorkItem: work}, Tasks: []domain.Task{task}})
 	for _, context := range []string{taskContext.WorkItem.Context, workContext.WorkItem.Context} {
 		for _, fragment := range []string{work.Context, work.StartOverContext, notes} {
 			if !strings.Contains(context, fragment) {

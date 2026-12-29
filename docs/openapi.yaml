@@ -555,12 +555,31 @@ paths:
     post:
       operationId: createWorkItem
       summary: Create Work Item
+      description: |
+        Specify up to 64 original inputs. Names are unique after trimming.
+        JSON accepts external absolute URIs. For files, send one work_item JSON
+        text field, plus one file part per file reference. Each reference is
+        the distinct part name, excluding work_item. Do not add unused parts.
+        File uploads require Idempotency-Key. A retry must keep metadata and
+        bytes unchanged. KAIROS_ARTIFACT_MAX_UPLOAD_BYTES applies to combined
+        file bytes (default 16 MiB). The request allows 1 MiB additional
+        multipart overhead. JSON metadata is limited to 1 MiB.
       parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/CreateWorkItemRequest' }
+          multipart/form-data:
+            schema:
+              type: object
+              required: [work_item]
+              properties:
+                work_item:
+                  type: string
+                  contentMediaType: application/json
+                  contentSchema: { $ref: '#/components/schemas/CreateWorkItemWithFiles' }
+              additionalProperties: { type: string, format: binary }
       responses:
         '201': { $ref: '#/components/responses/WorkItem' }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -568,6 +587,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/work-items/{work_item_id}/context:
     parameters:
@@ -803,7 +823,7 @@ paths:
     post:
       operationId: startOverWorkflow
       summary: Start over in a new WorkItem using the source Workflow and intent
-      description: Human-only. Copies original intent, pinned Definition version, current limit override and a bounded failure summary; creates fresh start Tasks with independent counts. An Open source with current failed Tasks is failed and its remaining Claims revoked atomically; an already Failed source stays Failed. The source retains history and advances its version. The UTF-8-safe 32 KiB start-over summary includes the source ID and current WorkItem/failed Task reasons. Only Human instructions supplied in this request are carried separately. Old URLs, Artifacts, Reviews, Submissions, instructions and start-over summaries are not scanned or copied. Scoped executors cannot read the source WorkItem; include external outcomes to reuse in the new instructions. External actions are not undone and managed artifact files are not copied. Identical requests with the same Idempotency-Key return the same new WorkItem. No arbitrary-stage replay or Agent MCP mutation.
+      description: Human-only. Copies original intent, pinned Definition version, current limit override and a bounded failure summary; creates fresh start Tasks with independent counts. An Open source with current failed Tasks is failed and its remaining Claims revoked atomically; an already Failed source stays Failed. The source retains history and advances its version. The UTF-8-safe 32 KiB start-over summary includes the source ID and current WorkItem/failed Task reasons. Only Human instructions supplied in this request are carried separately. Original inputs receive new IDs for the same URIs. Old Task outputs, Reviews, Submissions, instructions and start-over summaries stay on the source. Scoped executors cannot read the source WorkItem; include external outcomes to reuse in the new instructions. External actions are not undone and managed artifact files are not copied. Identical requests with the same Idempotency-Key return the same new WorkItem. No arbitrary-stage replay or Agent MCP mutation.
       parameters:
         - name: Idempotency-Key
           in: header
@@ -1042,6 +1062,7 @@ paths:
     get:
       operationId: getArtifactContent
       summary: Get Artifact Content
+      description: Managed WorkItem originals and submitted files are readable within WorkItem scope. Staged files require the ordinary identity owning the active Claim. External URIs are never fetched.
       responses:
         '200':
           description: Managed Artifact bytes
@@ -1910,7 +1931,39 @@ components:
         workflow_task_id: { type: string, description: Complete blocked Definition node ID for a per-node guard even when message is abbreviated; empty for ordinary or legacy failures. }
         task_instances: { type: integer, minimum: 0, description: Materialized instance count at a per-node failure; zero otherwise. }
         limit: { type: integer, minimum: 0, maximum: 500, description: Limit that triggered the guard; zero for ordinary failures. }
+    ContextWorkItem:
+      allOf:
+        - $ref: '#/components/schemas/WorkItem'
+        - type: object
+          required: [inputs]
+          properties:
+            inputs:
+              type: array
+              description: Immutable original materials in both coordination modes. Empty when none were supplied.
+              maxItems: 64
+              items:
+                type: object
+                required: [id, name, uri]
+                properties:
+                  id: { type: string, description: Artifact ID used for content reads. }
+                  name: { type: string }
+                  uri: { type: string, format: uri }
+    ExternalWorkItemInput:
+      type: object
+      additionalProperties: false
+      required: [name, uri]
+      properties:
+        name: { type: string, pattern: '\S' }
+        uri: { type: string, format: uri, description: Absolute external URI excluding managed schemes. }
     CreateWorkItemRequest:
+      allOf:
+        - $ref: '#/components/schemas/CreateWorkItemWithFiles'
+        - type: object
+          properties:
+            inputs:
+              type: array
+              items: { $ref: '#/components/schemas/ExternalWorkItemInput' }
+    CreateWorkItemWithFiles:
       type: object
       additionalProperties: false
       required: [definition_id, mode, title, goal]
@@ -1924,6 +1977,18 @@ components:
         acceptance_criteria: { type: string }
         acceptance_mode: { type: string, enum: [none, agent, human], default: none }
         tags: { $ref: '#/components/schemas/StringArray' }
+        inputs:
+          type: array
+          maxItems: 64
+          items:
+            oneOf:
+              - $ref: '#/components/schemas/ExternalWorkItemInput'
+              - type: object
+                additionalProperties: false
+                required: [name, file]
+                properties:
+                  name: { type: string, pattern: '\S' }
+                  file: { type: string, minLength: 1, not: { const: work_item } }
     Review:
       type: object
       required: [id, task_id, submission_id, status, requested_by, requested_at, decided_by, decided_at, feedback]
@@ -2196,7 +2261,7 @@ components:
       type: object
       required: [work_item, task, claims, staged_artifacts, input_artifacts, shared_artifacts, expected_artifacts, definition, responsibility, outcome, workflow, blackboard]
       properties:
-        work_item: { $ref: '#/components/schemas/WorkItem' }
+        work_item: { $ref: '#/components/schemas/ContextWorkItem' }
         task: { $ref: '#/components/schemas/Task' }
         claims: { type: array, maxItems: 128, items: { $ref: '#/components/schemas/Claim' } }
         staged_artifacts:
@@ -2228,7 +2293,7 @@ components:
           type: array
           items: { type: string }
           description: HTTP console projection of current Tasks that Continue would replace, including failed and interrupted attempts. Empty when none, including Blackboard. Uses the same selection as recovery; version and capacity are revalidated on submission. Not stored or exposed as an Agent MCP action.
-        work_item: { $ref: '#/components/schemas/WorkItem' }
+        work_item: { $ref: '#/components/schemas/ContextWorkItem' }
         definition: { $ref: '#/components/schemas/DefinitionContext' }
         tasks: { type: array, items: { $ref: '#/components/schemas/Task' } }
         relations: { type: array, items: { $ref: '#/components/schemas/TaskRelation' } }

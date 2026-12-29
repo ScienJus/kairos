@@ -194,7 +194,7 @@ type findWorkOutput struct {
 }
 
 type taskContextOutput struct {
-	WorkItem          workItemView             `json:"work_item"`
+	WorkItem          contextWorkItemView      `json:"work_item"`
 	Task              taskView                 `json:"task"`
 	Claims            []claimView              `json:"claims"`
 	Definition        definitionView           `json:"definition"`
@@ -219,8 +219,13 @@ type outcomeView struct {
 	OccurredAt string     `json:"occurred_at,omitempty"`
 }
 
-type workItemLifecycleView struct {
+type contextWorkItemView struct {
 	workItemView
+	Inputs []application.WorkItemInput `json:"inputs"`
+}
+
+type workItemLifecycleView struct {
+	contextWorkItemView
 	Failure                         *domain.WorkItemFailure `json:"failure"`
 	WorkflowMaxTaskInstancesPerNode int                     `json:"workflow_max_task_instances_per_node"`
 }
@@ -297,7 +302,7 @@ func findWorkView(candidates []application.WorkCandidate) findWorkOutput {
 
 func taskContextView(value application.TaskExecutionContext) taskContextOutput {
 	result := taskContextOutput{
-		WorkItem:          workItemViewFrom(value.WorkItem),
+		WorkItem:          contextWorkItemViewFrom(value.WorkItem),
 		Task:              taskViewFrom(value.Task),
 		Claims:            claimViews(value.Claims),
 		Definition:        definitionViewFrom(value.Definition),
@@ -306,7 +311,6 @@ func taskContextView(value application.TaskExecutionContext) taskContextOutput {
 		InputArtifacts:    artifactSubmissionViews(value.InputArtifacts),
 		SharedArtifacts:   artifactSubmissionViews(value.SharedArtifacts),
 	}
-	result.WorkItem.Context = workItemRecoveryContext(value.WorkItem)
 	result.Task.Description = taskRecoveryDescription(value.Task)
 	result.Responsibility = responsibilityView{Kind: value.Responsibility.Kind, Actor: actorViewPtr(value.Responsibility.Actor)}
 	result.Outcome = outcomeView{Kind: value.Outcome.Kind, Actor: actorViewPtr(value.Outcome.Actor), Reason: value.Outcome.Reason}
@@ -607,10 +611,18 @@ func stringValues[T ~string](values []T) []string {
 	return result
 }
 
-func workItemLifecycleViewFrom(value domain.WorkItem) workItemLifecycleView {
-	view := workItemViewFrom(value)
-	view.Context = workItemRecoveryContext(value)
-	return workItemLifecycleView{workItemView: view, Failure: value.Failure, WorkflowMaxTaskInstancesPerNode: value.WorkflowMaxTaskInstancesPerNode}
+func contextWorkItemViewFrom(value application.ContextWorkItem) contextWorkItemView {
+	view := workItemViewFrom(value.WorkItem)
+	view.Context = workItemRecoveryContext(value.WorkItem)
+	return contextWorkItemView{workItemView: view, Inputs: value.Inputs}
+}
+
+func workItemLifecycleViewFrom(value application.ContextWorkItem) workItemLifecycleView {
+	return workItemLifecycleView{
+		contextWorkItemView:             contextWorkItemViewFrom(value),
+		Failure:                         value.Failure,
+		WorkflowMaxTaskInstancesPerNode: value.WorkflowMaxTaskInstancesPerNode,
+	}
 }
 
 func taskContextSummaryViews(values []domain.Task) []taskSummaryView {

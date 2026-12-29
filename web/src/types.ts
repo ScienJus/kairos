@@ -119,8 +119,10 @@ export interface ArtifactSubmission {
   task_id: string; submission_id: string; submitted_at: string
   review_status: 'none' | 'pending' | 'approved' | 'rejected'; artifacts: Artifact[]
 }
+export type WorkItemInput = Pick<Artifact, 'id' | 'name' | 'uri'>
+export type ContextWorkItem = WorkItem & { inputs: WorkItemInput[] }
 export interface TaskExecutionContext {
-  work_item: WorkItem; task: Task; claims: Claim[]; staged_artifacts: Artifact[]; input_artifacts: ArtifactSubmission[]; shared_artifacts: ArtifactSubmission[]; expected_artifacts: ArtifactDefinition[]
+  work_item: ContextWorkItem; task: Task; claims: Claim[]; staged_artifacts: Artifact[]; input_artifacts: ArtifactSubmission[]; shared_artifacts: ArtifactSubmission[]; expected_artifacts: ArtifactDefinition[]
   responsibility: { kind: string; actor: ActorRef | null }; outcome: { kind: string; actor: ActorRef | null; reason: string; occurred_at: string | null }
   workflow: { upstream_tasks: Task[]; choice_groups: WorkflowChoiceOption[] } | null
   blackboard: { tasks: Task[]; relations: TaskRelation[]; can_decompose: boolean } | null
@@ -135,7 +137,7 @@ export interface BlackboardTaskDecomposition { parent: Task; children: Task[] }
 export interface DefinitionContext { name: string; description: string; agent_instructions: string; suggested_tags: string[] }
 export interface WorkItemContext {
   recovery_task_ids: string[]
-  work_item: WorkItem; definition: DefinitionContext; tasks: Task[]; relations: TaskRelation[]
+  work_item: ContextWorkItem; definition: DefinitionContext; tasks: Task[]; relations: TaskRelation[]
   claims: Claim[]; active_claims: Claim[]; coordination_claims: CoordinationClaim[]
   active_coordination_claim: CoordinationClaim | null; artifacts: Artifact[]
 }
@@ -189,7 +191,9 @@ export interface CreateWorkflowDefinitionInput extends CreateDefinitionInput {
     max_task_instances_per_node: number
   }
 }
+export type InputDraft = { name: string; file: File } | { name: string; uri: string }
 export interface CreateWorkItemInput {
+  inputs?: InputDraft[]
   definition_id: string; mode: Mode; title: string; goal: string
   context: string; constraints: string; acceptance_criteria: string; acceptance_mode: 'none' | 'agent' | 'human'; tags: string[]
 }

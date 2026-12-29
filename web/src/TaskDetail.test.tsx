@@ -42,7 +42,7 @@ function makeWorkItem(): WorkItem {
 function execution(task: Task, claims: Claim[] = []): TaskExecutionContext {
   const actor = task.skipped_by ?? claims[0]?.executor ?? null
   const kind = task.status === 'skipped' ? 'skipped_by' : task.status === 'completed' ? 'executed_by' : task.status === 'working' ? 'claimed_by' : 'unclaimed'
-  return { work_item: makeWorkItem(), task: task, claims: claims, staged_artifacts: [], input_artifacts: [], shared_artifacts: [], expected_artifacts: [], responsibility: { kind: kind, actor: actor }, outcome: { kind: task.status, actor: actor, reason: task.skip_reason, occurred_at: task.completed_at }, workflow: null, blackboard: { tasks: [task], relations: [], can_decompose: false } }
+  return { work_item: { ...makeWorkItem(), inputs: [] }, task: task, claims: claims, staged_artifacts: [], input_artifacts: [], shared_artifacts: [], expected_artifacts: [], responsibility: { kind: kind, actor: actor }, outcome: { kind: task.status, actor: actor, reason: task.skip_reason, occurred_at: task.completed_at }, workflow: null, blackboard: { tasks: [task], relations: [], can_decompose: false } }
 }
 
 function detail(task: Task, claims: Claim[] = []): TaskDetailView {

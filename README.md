@@ -76,7 +76,7 @@ Both modes share discovery, Claim, submission, Review, failure, and Artifact pro
 
 ## One Model for People and Agents
 
-The console provides WorkItem overview, Human attention, Workflow graph, Blackboard hierarchy, Task Detail, Definition editing, and Daemon observation. Humans can execute Tasks, review results, recover failed Workflows, and cancel WorkItems. Human attention includes one recovery entry per Workflow with a failure reason and a link to its recovery controls. Small managed text Artifacts can be previewed as Markdown or source. Workflow artifact history is grouped by node, execution instance, and Submission; Workflow context supplies exact direct input artifacts. See the [Artifact model](docs/whitepapers/09-artifacts.md).
+The console provides WorkItem overview, Human attention, Workflow graph, Blackboard hierarchy, Task Detail, Definition editing, and Daemon observation. Humans can execute Tasks, review results, recover failed Workflows, and cancel WorkItems. Human attention includes one recovery entry per Workflow with a failure reason and a link to its recovery controls. Small managed text Artifacts can be previewed as Markdown or source. Workflow artifact history is grouped by node, execution instance, and Submission; Workflow Task context lists deliverables from direct upstream submissions separately. See the [Artifact model](docs/whitepapers/09-artifacts.md).
 
 Agents use stateless Streamable HTTP MCP and `.agents/skills/kairos-agent` for the discover → Claim → heartbeat → submit loop. Agent Daemon can automate the same protocol and gives each concrete Harness a Claim-bound Executor Credential.
 
@@ -88,6 +88,7 @@ Implemented:
 
 - Workflow and Blackboard semantics with SQLite and PostgreSQL persistence;
 - Trusted and Authenticated Modes, Identity Tokens, Admin Human, and Executor Credentials;
+- [Files and links attached at WorkItem creation](docs/api-reference.md#artifacts) are available to every Workflow or Blackboard Task.
 - HTTP, MCP, idempotent resource creation, and managed/external-URI Artifacts with [MCP reads for managed files](docs/api-reference.md#mcp-tools);
 - Human console with Identity Token management, Workflow recovery, Blackboard acceptance, and WorkItem cancellation;
 - Agent Daemon continuous scheduling, [local Codex and Claude Code adapters](internal/daemon/cliadapter/README.md), [Daemon fleet counts, status filters, dispatch history and cross-instance health trends](docs/api-reference.md#daemon-platform-observation), and isolated E2E examples.

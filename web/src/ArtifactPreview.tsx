@@ -4,12 +4,12 @@ import remarkGfm from 'remark-gfm'
 import { APIError, api } from './api'
 import { ArtifactPreviewError, artifactPreviewMaxBytes } from './artifactText'
 import { useI18n } from './i18n'
-import type { Artifact, Identity } from './types'
+import type { WorkItemInput, Identity } from './types'
 import { FormError, Modal } from './ui'
 import './styles/artifact-preview.css'
 
 export default function ArtifactPreview({ artifact, identity, onClose, onDownload, downloadError }: {
-  artifact: Artifact; identity: Identity; onClose: () => void; onDownload: () => void; downloadError: Error | null
+  artifact: WorkItemInput; identity: Identity; onClose: () => void; onDownload: () => void; downloadError: Error | null
 }) {
   const { t } = useI18n()
   const [state, setState] = useState<{ text?: string; error?: Error }>({})

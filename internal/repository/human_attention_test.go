@@ -191,7 +191,7 @@ func TestHumanAttentionWorkflowRecovery(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			return read(work.ID).WorkItem
+			return read(work.ID).WorkItem.WorkItem
 		}
 		open := create("two failed branches", domain.TaskFailureAwaitHuman, 2)
 		failed := create("whole Workflow failed", domain.TaskFailureFailWorkItem, 1)
