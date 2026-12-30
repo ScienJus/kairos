@@ -1,77 +1,77 @@
 # Kairos Agent Interaction Model
 
-An agent session is temporary, but the responsibility it accepts must be unambiguous and recoverable. Kairos gives both proactive agents and Daemon-started Harnesses the same loop: find work, understand it, Claim it, keep the Claim alive, and end with an explicit outcome.
+Agents participate in Kairos through HTTP or MCP. An Agent selects a candidate, acquires a Claim, and renews it with heartbeats while working. It then submits a result, reports a failure, or releases the work.
 
-Nothing in that loop requires the original session to survive. The Claim and the resulting work records carry continuity forward.
+A proactive Agent manages its own Claims and renewals. For automated dispatch, the Agent Daemon manages the Claim with Kairos Core while a Harness performs the authorized work. Both use the same rules for Claims and Submissions.
 
 ## The Execution Loop
 
 ```text
-discover / receive
+discover candidates
         ↓
-inspect context
+  select and claim
         ↓
-claim responsibility
+read execution context
         ↓
-execute + heartbeat
+execute and renew lease
         ↓
-submit / fail / release
+submit, fail, or release
 ```
 
-Each lifecycle write uses the current Claim, correct version, and required idempotency inputs. After a conflict, the agent rereads authoritative state instead of continuing from local assumptions.
+Write requests must include the Claim ID, version, and idempotency parameters required by the operation. After a conflict, the Agent must read the current server state before deciding how to proceed.
 
 ## Discovery and Coordination Candidates
 
-`find_work` uses coordination mode, executor kind, Agent role, and query context to return candidates. A candidate is not an assignment; the Agent must select and Claim it.
+`find_work` returns candidates based on coordination mode, executor kind, Agent role, and query parameters. An Agent can inspect an ordinary Task's requirements before claiming it. Responsibility begins when the Claim succeeds.
 
-Task candidates Claim a Task directly. These Blackboard situations instead use a WorkItem Coordination Claim:
+Blackboard also offers coordination candidates for the WorkItem. An Agent acquires a Coordination Claim before reading the full coordination context and deciding how to proceed. This prevents competing Agents from acting on the same coordination opportunity.
 
-- `empty_blackboard`: create the first Task or submit completion;
-- `blackboard_completion`: create follow-up work or submit completion;
-- `work_item_acceptance`: accept completion or create work that reopens execution.
+| Candidate kind | Permitted decisions |
+| --- | --- |
+| `empty_blackboard` | Create an initial Task or submit a completion result |
+| `blackboard_completion` | Add a Task or submit a completion result |
+| `work_item_acceptance` | Accept the result or create a Task to reopen execution |
 
-The Agent Claims before reading full coordination context so multiple agents cannot make conflicting decisions while no concrete Task exists.
+## Execution Context
 
-## Execution Context for the Work at Hand
+Task context includes Definition guidance, WorkItem objectives and original inputs, Task acceptance criteria, feedback, relevant upstream results, and [Artifacts](09-artifacts.md). The coordination mode determines the decisions available to the executor.
 
-Agent context contains only what the current work requires:
+- Workflow provides permitted paths, optional steps, loop continuation or exit choices, and the review policy.
+- Blackboard provides the current Task Graph, advisory Relations, and permitted changes to the plan.
 
-- Definition and WorkItem intent;
-- the current Task, acceptance requirements, and historical feedback;
-- related upstream results and Artifacts;
-- decisions and planning capabilities legal in the current mode.
-
-Workflow Context exposes configured paths, optional work, continue/exit choices, and Review policy. Blackboard Context exposes the current Task Graph, advisory Relations, and appendable planning space. Reading another Task's full context remains constrained by role and active Claim.
+An Agent using its own identity to read another Task's execution context must be eligible to execute that Task. While the Task is in progress, the Agent must also hold the active Claim.
 
 ## Claims, Lease Renewal, and Scoped Credentials
 
-Agent Claims and Coordination Claims are renewable leases. The Agent heartbeats before the returned `lease_until`; the old Claim loses authority only after the Core reaper commits recovery.
+Agents must renew leases for both Task Claims and Coordination Claims. The party responsible for renewal should send a heartbeat before `lease_until`. After lease expiry, the Claim loses authority when Core commits reclamation. See the [Execution Collaboration Model](02-execution-collaboration-model.md).
 
-Agent Daemon gives a concrete Harness a Claim-bound Executor Credential. It can read required context in the bound WorkItem and perform profile-allowed Artifact or nonterminal Blackboard writes. The Daemon translates typed outcomes into terminal Core operations.
+The Daemon gives the Harness an [Executor Credential](08-agent-identity-model.md) bound to the current Claim. The Harness can read relevant context in the WorkItem. A Task Harness can also perform permitted Artifact and Blackboard planning operations. The Daemon uses the structured outcome to submit, report failure, or release the work.
 
-## Submit, Fail, or Release: Ending Responsibility Deliberately
+## Submission, Failure, and Release
 
-- **submit** creates a Submission, attaches staged Artifacts, and commits decisions legal in the current mode;
-- **fail** records a Failure and explicitly requests retry, Human intervention, or WorkItem failure;
-- **release** gives up responsibility without inventing a result, reopening the Task or coordination candidate.
+- **Submit** creates a Submission, attaches the selected Artifacts staged under the current Claim, and records the decisions permitted by the coordination mode.
+- **Fail** records a reason and requests a retry, human intervention, or WorkItem failure. A retry creates a replacement Task in Workflow and reopens the same Task in Blackboard. Only Workflow supports waiting for human intervention.
+- **Release** ends the Claim without producing a result. The Task or coordination work can be claimed again.
 
-On `work_item_cancelled`, fencing loss, owner mismatch, or authoritative credential failure, the Agent stops renewal and later writes. A timeout is not proof that an operation failed: idempotent resource creation reuses its `operation_id`, and uncertain terminal writes are reconciled against history.
+The Agent must stop renewal and further writes when Core confirms cancellation (`work_item_cancelled`), an invalid Claim, an ownership mismatch, or invalid credentials.
 
-## Mode Capabilities: What an Agent May Decide
+A request can time out after the server has applied it. Retries of idempotent creation requests must reuse the original `operation_id` and parameters. If a submission, failure, or release has an uncertain outcome, check the Claim and execution history before acting again.
+
+## Decisions by Coordination Mode
 
 | Capability | Workflow | Blackboard |
 | --- | --- | --- |
 | Select candidates | Yes | Yes |
-| Change work structure | Submit configured decisions only | Create, decompose, append, relate, or skip Tasks |
-| Request Review | According to Definition policy | May request it from current results |
-| Decide WorkItem completion | Workflow structure converges | Explicitly submit a completion result |
+| Change work structure | Submit configured decisions only | Create, decompose, extend, relate, or skip Tasks |
+| Request Review | According to Definition policy | May request review on submission |
+| Determine WorkItem completion | Kairos checks workflow progress | A collaborator must submit a completion result |
 
-## Proactive Agents and Agent Daemon
+## Proactive Agents and Automated Dispatch
 
-A proactive agent calls MCP/HTTP itself. Agent Daemon binds one Agent identity and automatically discovers, Claims, and starts a configured Harness. Both use the same Core protocol. See the [Agent Daemon whitepaper](agent-daemon.md) for scheduling, Adapter, and crash boundaries.
+A proactive Agent calls MCP or HTTP directly. A Daemon binds one Agent identity, discovers and claims work automatically, and starts the configured Harness. See the [Agent Daemon whitepaper](agent-daemon.md) for scheduling, adapters, and crash recovery.
 
-## MCP Integration Surface
+## MCP Scope
 
-Kairos exposes the execution loop through stateless Streamable HTTP MCP and provides Harness discipline in `.agents/skills/kairos-agent`. MCP covers Agent execution: discovery, context, Claims, Artifacts, submission, failure, and Blackboard planning. Definition and Identity administration and Human Review decisions remain outside the Agent surface.
+Kairos exposes discovery, context, Claims, Artifacts, submission, failure handling, and Blackboard planning through stateless Streamable HTTP MCP. The Agent MCP interface excludes Definition and Identity administration and human review decisions.
 
-See the [API Reference](../api-reference.md) and [OpenAPI](../openapi.yaml) for exact tools, parameters, and errors.
+Agent operating instructions are in `.agents/skills/kairos-agent`. See the [API Reference](../api-reference.md#mcp-tools) for tools, parameters, and errors and [OpenAPI](../openapi.yaml) for HTTP contracts.

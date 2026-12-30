@@ -1,36 +1,32 @@
 # Kairos Core Work Model
 
-Coordination breaks down when the work exists only in conversations: the objective becomes ambiguous, responsibility changes silently, and the next executor has to reconstruct what happened. Kairos gives those facts durable names. A WorkItem holds the objective, a Task describes one deliverable execution, and Relations connect Tasks into a graph.
+A WorkItem represents a shared objective in Kairos. Tasks describe the work required to achieve that objective. Relations connect Tasks into a Task Graph.
 
-Workflow and Blackboard organize that graph differently, but they do not create separate work models. The same records carry responsibility, results, review, and history in both modes.
+Workflow and Blackboard use the graph in different ways. Both modes use the same records to track responsibility, submissions, reviews, and deliverables.
 
 ## Definition, WorkItem, and Task
 
 ### Definition
 
-A Definition is a reusable, versioned collaboration template. It supplies a name, description, default guidance, and mode-specific configuration. A WorkItem pins one version; later edits never change work already in progress.
+A Definition is a reusable, versioned collaboration template. It supplies a name, description, default guidance, and mode-specific configuration. Each WorkItem pins one version. Later revisions leave work in progress unchanged.
 
 ### WorkItem
 
-A WorkItem is one concrete collaborative objective. It contains:
+A WorkItem records the objective, context, constraints, original inputs, and acceptance criteria for one collaboration. It uses one coordination mode (Workflow or Blackboard) and retains the Tasks, Relations, and execution history for that work.
 
-- intent: objective, context, constraints, and acceptance criteria;
-- mode: Workflow or Blackboard;
-- structure: Tasks and Relations;
-- work records: Claims, Submissions, Reviews, Failures, Artifacts, and domain events;
-- lifecycle: execution, acceptance, or a terminal state.
+A WorkItem has its own lifecycle. It can be open, awaiting acceptance, or in a terminal state. Kairos retains the execution history after the WorkItem ends.
 
-A terminal WorkItem retains its history. It is not rewritten into a snapshot containing only the final result.
+Workflow results remain on Task Submissions and Artifacts. In Blackboard, a collaborator also submits a separate completion result for the WorkItem.
 
 ### Task
 
-A Task is the boundary of one coherent, deliverable execution by one responsible executor. It records the objective, description, executor constraints, acceptance requirements, and lifecycle.
+A Task defines a unit of work for one executor at a time. It records the objective, description, eligibility criteria, acceptance requirements, and current state.
 
-A Task may complete directly or be decomposed into child Tasks. After decomposition, the parent becomes an aggregate and produces no Submission of its own; the children collectively express its completion.
+In Blackboard mode, an executor can decompose a Task into child Tasks. The children's progress determines when the parent completes. The parent produces no Submission of its own.
 
 ## The Task Graph
 
-Tasks and Relations form a Task Graph inside a WorkItem:
+In this WorkItem, Tasks A and B both have a Relation to Task C.
 
 ```text
 WorkItem
@@ -38,36 +34,32 @@ WorkItem
 └── Task B ──↗
 ```
 
-The coordination mode determines the authority of a Relation:
+The coordination mode determines whether these Relations constrain the execution of Task C.
 
-| Mode | Source of graph | Meaning of Relation | How the graph changes |
+| Mode | Source of graph | Effect of a Relation | Changes during execution |
 | --- | --- | --- | --- |
-| Workflow | Versioned Definition | Constrains legal progression | The Definition stays fixed; runtime instances and decisions are appended |
-| Blackboard | Collaborators' current shared understanding | Suggests progression without hard blocking | Tasks and Relations may be appended during execution |
+| Workflow | The pinned Definition version | Constrains the paths the workflow can follow | Kairos creates Task instances and records decisions under the fixed Definition |
+| Blackboard | The collaborators' current plan | Suggests an order without blocking later work | Collaborators can add Tasks and Relations |
 
-See [Coordination Semantics](03-coordination-semantics.md) for candidate and completion rules, and the [Workflow](04-workflow.md) and [Blackboard](05-blackboard.md) papers for each mode's detailed contract.
+See [Coordination Semantics](03-coordination-semantics.md) for candidate and completion rules, and [Workflow](04-workflow.md) and [Blackboard](05-blackboard.md) for details of each mode.
 
 ## Records That Survive the Session
 
-A Task stores not only its current state but how that state was reached:
+Kairos keeps the following records so that collaborators can trace the progress of a WorkItem.
 
-- **Claim**: one executor held responsibility for a period;
-- **Submission**: one formal delivery and its result;
-- **Review**: a decision and feedback on one Submission;
-- **Failure**: why one Claim could not complete;
-- **Artifact**: a durable reference to, or managed copy of, a deliverable;
-- **Event**: an ordered, append-only domain change.
+- A **Claim** identifies the executor responsible for a unit of work and the period of responsibility.
+- A **Submission** records a result delivered by an executor.
+- A **Review** records a decision and feedback on one Submission.
+- A **Failure** explains why an executor could not complete a Task.
+- An **Artifact** represents a WorkItem input or Task deliverable as a managed file or external reference.
+- An **Event** records one change in a WorkItem's ordered, append-only history.
 
-These records belong to the Task and WorkItem, not to an ephemeral agent session. Later executors can therefore continue from durable facts.
+These records belong to the WorkItem and its Tasks. A later executor can consult the history and continue the work after the original Agent session ends.
 
 ## Lifecycle Boundaries
 
-- Task state and its active Claim must agree; terminal Tasks cannot be mutated.
-- A terminal WorkItem ends active Claims and prevents later Task mutations.
-- Execution failure, Human cancellation, and Review rejection remain distinct domain facts.
+- Task state must agree with the active Claim. Terminal Tasks cannot be modified.
+- When a WorkItem enters a terminal state, all active Claims end. Its Tasks cannot change while the WorkItem remains terminal.
+- Kairos records execution failure, human cancellation, and Task Review rejection separately.
 - Retries and recovery never overwrite historical Claims, Submissions, Reviews, Failures, or Artifacts.
-- Empty collection fields are encoded as `[]`; only genuinely optional single values use `null`.
-
-## What the Model Protects
-
-A WorkItem is the objective a team advances together; a Task is one deliverable execution owned by one responsible executor. Workflow constrains which predefined path may advance, while Blackboard lets the team append its current plan as understanding changes. Because progress is expressed through durable lifecycle records, no chat or agent session has to remain online for the work to continue.
+- Empty collection fields are encoded as `[]`. Only optional single values can be `null`.

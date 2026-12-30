@@ -1,34 +1,36 @@
 # Kairos Blackboard 模式
 
-有些工作目标很清楚，却没有诚实的方法预先画出完整路径。硬把它塞进固定 Workflow，只会把不确定性藏进含糊的步骤里。Blackboard 让目标保持稳定，同时允许计划随着证据逐步形成。
+Blackboard 适用于目标明确、执行步骤需要逐步确定的工作。工作项可以在没有任务的情况下创建。随着工作推进，人和 Agent 可以追加任务、拆分任务，并记录任务之间的建议顺序。
 
-因此 WorkItem 可以在一个 Task 都没有时开始。人和 Agent 边做边加入 Task、层级与建议 Relation；但当他们认为目标已经达成时，仍需作出一次明确、可审核的完成判断。
+协作者需要单独提交整个工作项的完成结果。所有任务都已结束时，工作项仍可保持开放。
 
-## 可以生长的计划
+## 计划与版本
 
-Blackboard Definition 提供默认说明、Agent 指引、建议 tags 和验收策略，但不预定义完整 Task Graph。
+Blackboard 模板提供说明、Agent 指引和建议标签。验收策略在创建工作项时指定。协作者在工作项中建立和完善任务图。
 
-WorkItem Version 是服务端维护的结构修订号。不同协作者并发追加不同 Task 或 Relation 时，操作可串行后全部成功；Task 自身生命周期仍由 Task Version 保护。创建操作使用 `operation_id` 处理响应丢失后的重放。
+服务端维护工作项版本（WorkItem Version），记录计划的变化。多人并发追加不同的任务或关系时，服务端可以依次保存这些变更。单项任务的状态变更仍以任务版本（Task Version）为准。
 
-## 协作者如何改变计划
+对于要求 `operation_id` 的创建操作，如果响应丢失，调用方可以使用相同的 ID 和参数重试，避免重复创建资源。
 
-协作者可以：
+## 调整计划
 
-- 在 WorkItem 下创建顶层 Task；
-- 将已 Claim、尚未产生成果的 Task 拆分为初始子 Task；
-- 在聚合 Task 尚未完成时追加子 Task；
-- 在 Task 之间追加建议 Relation；
-- 将失去价值的未领取 Task 标记为 Skipped。
+协作者可以通过以下操作调整任务图。
 
-拆分会结束父 Task 的 Claim 并使其进入 `waiting_children`。父 Task 不再产生自己的 Submission，子 Task 共同表达完成过程。
+- 在工作项下创建顶层任务。
+- 将已领取且没有提交、审核或失败记录的任务拆分为子任务。
+- 在父任务仍等待子任务完成时追加子任务。
+- 在任务之间添加建议关系（Relation）。
+- 跳过不再需要且尚未领取的待处理任务，并说明原因。
 
-Harness 使用 Executor Credential 创建的 Task 和 Relation 一经提交就是共享事实，不因原 Claim 后续失败或释放而回滚。
+拆分会结束父任务的 Claim，使父任务进入 `waiting_children`。所有子任务都完成或跳过后，父任务随之完成，不再单独提交结果。
 
-## Relation 与候选：建议，而不是隐藏依赖
+执行程序（Harness）使用受限凭据创建的任务和关系一经保存，其他协作者就可以查看。即使本次执行后来失败，或执行者释放了任务，这些变更仍然保留。
 
-Blackboard Relation 只表示建议的推进顺序。它帮助执行者解释上下文，但不会因前置 Task 未完成而强制阻止后续 Task。已有 Relation 不更新或删除，计划变化通过追加新结构与 Skip 原因表达。
+## 任务关系与候选条件
 
-普通 Task 在下列条件下成为候选：
+任务关系只建议执行顺序。前置任务尚未完成时，执行者仍可根据已有信息决定是否开始后续任务。已有关系不能修改或删除，计划的变化通过追加任务、补充关系和记录跳过原因来体现。
+
+普通任务须满足以下条件才能成为候选。
 
 ```text
 state = pending
@@ -37,24 +39,21 @@ state = pending
 + executor kind, Agent role, and queried tags match
 ```
 
-空 Blackboard、Task 已收敛或待 Agent 验收时，WorkItem 本身产生协调候选。Agent 先建立 Coordination Claim，再分析完整上下文并完成创建、提交或验收决策。
+任务图为空或所有任务都已完成或跳过时，处于 `open` 状态的工作项会产生[协调候选](03-coordination-semantics.zh-CN.md)。等待 Agent 验收的工作项会产生验收候选。Agent 先领取协调工作（Coordination Claim），再读取完整上下文并作出决定。
 
-## 审核单次结果
+## 任务审核
 
-执行者可在提交时请求 Human Review，Human 也可以要求当前 Task 的下一次 Submission 进入 Review。
+执行者提交结果时可以请求人工审核。用户也可以预先要求某项任务的下一次提交接受审核。
 
-提交进入 Review 后，当前 Claim 结束，Task 处于 `in_review`。通过后完成；拒绝后回到 `pending`，保留全部 Submission、Review 与反馈历史。
+需要审核时，提交会结束当前 Claim，任务进入 `in_review`。审核通过后任务完成，退回后任务回到 `pending`。Kairos 保留历次提交、审核决定和反馈。
 
-## 判断目标已经完成
+## 工作项的完成与验收
 
-Task 全部完成或跳过只表示当前计划收敛，WorkItem 仍保持 `open`。协作者必须选择：
+任务全部完成或跳过后，工作项仍保持 `open`。协作者可以追加任务，也可以提交工作项的完成结果。
 
-- 创建后续 Task，继续执行；
-- 提交一份持久的 WorkItem 完成结果。
+例如，一次调查的原定任务都已完成，但调查结果表明还需要上线检查。协作者可以直接增加检查任务，无需重新打开工作项。
 
-例如，一次调查的原定 Task 已全部完成，但最终证据表明仍需补做上线检查。自动完成会过早关闭 WorkItem；Blackboard 会留下一个协调决定：增加这项检查，或者说明现有结果为何已经充分并提交完成。
-
-提交完成后才应用 `acceptance_mode`：
+提交完成结果后，Kairos 根据 `acceptance_mode` 决定是否需要验收。
 
 | 模式 | 结果 |
 | --- | --- |
@@ -62,11 +61,11 @@ Task 全部完成或跳过只表示当前计划收敛，WorkItem 仍保持 `open
 | `agent` | 产生 Agent 验收候选 |
 | `human` | 进入人工验收 |
 
-验收者可以接受完成结果。Agent 验收者也可以创建新 Task，废弃当前完成提案并让 WorkItem 回到执行。
+验收通过后，工作项完成。等待 Agent 验收时，持有 Coordination Claim 的 Agent 可以创建新任务，用户也可以直接创建新任务。此时 Kairos 会撤下当前的完成提案，让工作项回到执行中。
 
 ## Blackboard 不变量
 
-- 已提交的 Task、Relation、Submission、Review 和 Artifact 不被新计划覆盖。
-- Relation 始终是建议，不作为硬阻塞条件。
-- 对空图、完成判断和 Agent 验收的分析都由 Coordination Claim 保护。
-- WorkItem 只有在显式完成结果按验收策略通过后才完成。
+- 调整计划不会覆盖已有的任务、关系、提交、审核和产物。
+- 任务关系始终只提供建议，不强制阻塞后续任务。
+- Agent 在空任务图上规划、判断工作项是否完成或执行验收时，必须持有相应的 Coordination Claim。
+- 工作项只有在协作者明确提交完成结果，并满足验收策略后才会完成。

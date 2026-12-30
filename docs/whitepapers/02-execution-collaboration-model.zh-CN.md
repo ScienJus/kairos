@@ -1,65 +1,63 @@
 # Kairos 执行协作模型
 
-协作需要容纳多个人和 Agent，又不能让责任变成模糊的“大家负责”。因此 Kairos 把“谁可以做”与“谁已经接手”分开：Task 配置描述执行资格，Claim 则指出当前真正负责的执行者。
+任务（Task）规定执行资格，领取记录（Claim）确定当前的负责人。多位执行者可以同时具备领取资格，但一项任务在同一时间最多只有一位负责人。
 
-执行结束后仍沿用同样的原则。Submission、Review、Failure 和 Artifact 记录发生过什么，不依赖产生它们的执行会话继续存在。
+任务的提交、审核、失败记录和交付物独立于执行会话保存。后续执行者可以据此了解已有结果和需要继续处理的工作。
 
 ## 执行边界
 
-Task 应当是一段连贯、可交付的工作：
+一项任务应当有明确的交付要求，并且能够由一名执行者独立完成。
 
 ```text
-选择 Task → 建立 Claim → 执行 → 提交或结束责任
+选择任务 → 领取任务 → 执行 → 提交结果、报告失败或释放任务
 ```
 
-一个 Task 不用来表示整个团队的无边界工作，也不应需要多个执行者同时共享责任。需要并行或不同专长时，拆成多个 Task。
+需要并行执行或由不同专业角色分别负责的工作，可以划分为多项任务。
 
-## 资格与责任：可以执行不等于已经负责
+## 执行资格与领取记录
 
-`executor` 限定 Task 允许 Human、Agent 或两者执行；`allowed_roles` 进一步限定 Agent Role。这些字段只定义资格集合，不代表已有人承担责任。
+任务的 `executor` 字段规定由人、Agent 或两者中的任意一方执行。`allowed_roles` 可以进一步限定 Agent 的角色。符合条件的执行者成功领取任务后，Kairos 创建一条 Claim。
 
-Claim 把资格变成实际责任：
+- 一项任务同时最多只有一条有效的 Claim。
+- 执行者提交结果、报告失败或释放任务时必须持有当前 Claim。人工管理操作按各自的权限规则校验。
+- Claim ID 用于隔离先后两次领取（fencing）。旧 Claim 结束后，执行者无法再凭旧 ID 提交结果，即使同一任务已由原执行者再次领取。
 
-- 一个 Task 同时最多只有一个 Active Claim；
-- 所有变更都必须由当前 Claim 或明确的人工管理操作授权；
-- Claim ID 是 fencing token，已结束 Claim 不能复活或覆盖新负责人的结果。
+### 租约与回收
 
-Human Claim 持续到提交、失败、释放或管理操作结束。Agent Claim 是可续租的 lease：heartbeat 延长租期，租期过后由 Core reaper 以事务结束 Claim 并重新开放 Task。时间到达本身不会在事务之外瞬间撤销责任。
+人工领取的任务没有租期。提交结果、报告失败、主动释放、拆分任务或人工管理操作都可以结束本次领取。
 
-这一区别在恢复时很重要。某个 Agent 停止 heartbeat 后，另一位执行者不能因为自己的时钟已经越过 `lease_until` 就直接接手；Core 必须先结束旧 Claim，新的 Claim 才能用 fencing 把遗留执行者挡在外面。
+Agent 通过定期发送心跳延长租期。`lease_until` 表示 Kairos Core 最早可以回收 Claim 的时间。租约到期后、回收完成前，原执行者仍可续租或提交结果。Core 在同一事务中结束旧 Claim 并重新开放任务，其他执行者此后才能接手。
 
-## Submission、Review 与 Failure
+## 提交、审核与失败
 
-每次正式交付创建不可变的 Submission，并关联产生它的 Claim。重做会新建 Submission，不覆盖旧结果。
+每次正式交付都会创建一条不可变的提交记录（Submission），并关联本次 Claim。修改后重新提交会产生新记录，原有结果保持不变。
 
-需要 Review 时，提交会结束 Claim，Task 进入 `in_review`。审核通过后 Task 完成；拒绝后回到 `pending`，由新 Claim 承担修改责任。
+任务需要审核（Review）时，提交会结束 Claim，任务进入 `in_review`。审核通过后任务完成。审核退回后任务回到 `pending`，修改前需重新领取。
 
-执行者无法完成时创建 Failure 并结束当前 Claim。后续是重试、等待人工还是结束 WorkItem，由协调模式和明确的失败动作决定；精确规则见 [Agent 交互模型](07-agent-interaction-model.zh-CN.md) 和 [API 参考](../api-reference.zh-CN.md)。
+执行者报告失败时，Kairos 创建失败记录（Failure）并结束当前 Claim。根据协调模式和执行者指定的处理方式，系统可以安排重试、等待人工介入或结束工作项。具体规则见 [Agent 交互模型](07-agent-interaction-model.zh-CN.md) 和 [API 参考](../api-reference.zh-CN.md)。
 
-## 共享上下文属于工作
+## 共享上下文
 
-共享上下文归属 WorkItem 与 Task，不归属执行者会话。它由三类信息组成：
+Kairos 根据工作项和任务记录提供执行上下文，涵盖三类信息。
 
-1. 意图：WorkItem 目标、约束、验收标准与 Task 说明；
-2. 协调：相关 Task、Relation、可用决策和已有结果；
-3. 历史：Claim、Submission、Review、Failure 和 Artifact。
+1. **目标与要求** 包括工作项目标、约束、验收标准和任务说明。
+2. **协作进度** 包括相关任务、任务关系、上游结果和当前可作出的决策。
+3. **执行历史** 包括历次领取、提交、审核、失败记录和相关产物。
 
-执行者不需要读取无关的全部历史，但必须能获得完成当前 Task 所需的上游事实和反馈。
+执行者可以从当前任务的上下文获取所需的上游结果和反馈，按需查阅更早的记录。
 
-## 责任模型：三种接手方式
+## 任务领取方式
 
-| 参与方式 | 责任建立过程 |
+| 参与方式 | 领取过程 |
 | --- | --- |
-| Agent 主动参与 | Agent 发现匹配候选并创建 Claim |
-| Human 执行 | Human 在界面中领取允许人工执行的 Task |
-| Agent Daemon 派发 | Daemon 使用绑定 Identity 领取，再启动 Harness |
+| Agent 主动参与 | Agent 发现匹配的候选任务并申请领取 |
+| 人工执行 | 用户通过控制台领取允许人工执行的任务 |
+| Agent Daemon 派发 | Daemon 使用绑定的 Agent 身份领取任务，再启动执行程序（Harness） |
 
-三种方式共用同一套 Claim、Submission 和失效语义。分发方式不改变执行责任。
+三种方式都通过 Claim 确定执行责任，只有当前持有者才能提交结果。
 
-## 运行边界：Core、Daemon 与 Harness
+## Core、Daemon 与 Harness 的职责
 
-- **Kairos Core** 管理候选资格、Claim、领域生命周期和持久上下文。
-- **Agent Daemon** 管理调度、续租、Harness 生命周期和结果收敛。
-- **Agent Harness** 在受限凭据下完成具体工作，不拥有跨 Task 的协调权限。
-
-简而言之，资格决定谁可以执行，Claim 记录谁正在负责，Submission 和 Artifact 则保留这个执行者交付了什么。
+- **Kairos Core** 检查执行资格，管理领取记录和工作状态，保存共享上下文。
+- **Agent Daemon** 负责调度、续租、管理 Harness 的运行，并向 Core 提交和核对结果。
+- **Agent Harness** 使用受限凭据完成本次工作，无权自行领取其他任务。

@@ -1,47 +1,41 @@
 # Kairos Workflow Mode
 
-Workflow is for work whose important steps and dependencies can be stated before execution begins. Its graph is more than a diagram: it decides which runtime Tasks may exist and when they may advance.
+Workflow is for work whose important steps and dependencies can be stated before execution begins. The Workflow Definition specifies the permitted paths and the conditions for starting each step.
 
-To keep that promise stable, every WorkItem pins an immutable Definition version. Later edits can improve future work without quietly changing the rules underneath work already in progress.
+## Workflow Definitions and Task Instances
 
-## Definition and Runtime Reality
+A Workflow Definition contains Task Definitions, Relations, and initial nodes. A WorkItem pins the Definition ID and version at creation. Later revisions do not affect running WorkItems.
 
-A Workflow Definition contains Task Definitions, Relations, and initial nodes. A WorkItem pins its Definition ID and Version at creation; later versions never change running work.
+A Task Definition describes a node in the graph. Kairos creates a Task instance only when execution reaches that node. A loop can produce multiple instances of one node, each with its own Claims, Submissions, and Reviews.
 
-The Definition is a rule, while runtime Tasks are facts. A UI may project them together, but an unreached Definition node is not a claimable Task. A loop node may produce several runtime Task instances, each retaining its own Claims, Submissions, and history.
+A Relation may carry a concise `label` and `agent_guidance` to explain an existing choice. Guidance does not create additional conditional branches.
 
-A Relation may carry a concise `label` and `agent_guidance` that explains an existing progression choice. Guidance does not create additional conditional branches.
+## Workflow Progression
 
-## Workflow Progression: How the Graph Advances
+On an acyclic path, parallel branches progress independently. At a join, Kairos waits for the corresponding predecessor instances to complete or be skipped. It then uses their decisions to determine whether to create the downstream Task.
 
-For an ordinary acyclic relation, a node can instantiate only after all of its concrete predecessor instances have ended. Parallel branches progress independently; a join waits for their corresponding instances.
+For a loop, Kairos groups the outgoing edges of the current node according to the graph structure. The executor selects exactly one group.
 
-Loop choices compile from graph structure:
+- Each edge that stays in the loop forms its own **Continue Group**. Selecting that group keeps the target step.
+- All edges leaving the loop form a single **Exit Group**. Selecting it keeps the required steps and lets the executor decide which optional steps to skip.
 
-- each edge staying in the current loop forms one Continue Group;
-- edges leaving the loop form one Exit Group;
-- Continue and Exit Groups are mutually exclusive;
-- a selected Continue target is kept directly; required Exit targets are kept automatically, while optional Exit targets remain executor decisions.
+Every loop needs an exit. For example, an investigation node can start another investigation pass or exit toward publication. Each pass creates a new Task instance. A Definition can contain cycles, but the execution history links individual instances and remains a directed acyclic graph.
 
-Every loop needs an exit. The runtime Task Graph links concrete instances and therefore remains an acyclic execution history.
-
-For example, an investigation node may either loop into another investigation pass or exit toward publication. Choosing another pass creates a new runtime Task instance; it does not reopen or overwrite the previous pass. The Definition may contain a cycle while the recorded execution history remains acyclic.
-
-## What a Task Definition Controls
+## Task Definitions
 
 | Configuration | Meaning |
 | --- | --- |
-| `executor` | Allow Human, Agent, or either |
-| `allowed_roles` | Allowed Agent roles; never restrict Humans |
-| required / optional | Required paths execute; optional targets may be skipped at configured decision points |
-| Review policy | None, executor-decided, or mandatory Human Review |
-| Artifact requirements | Deliverables that a Submission must attach |
+| `executor` | Allow a Human, an Agent, or either |
+| `allowed_roles` | Restrict Agent roles only |
+| `required` / `optional` | Required steps on a selected path must run. Optional steps may be skipped at configured decision points |
+| Review policy | None, executor-decided, or mandatory human review |
+| Artifact requirements | [Artifacts](09-artifacts.md) that must accompany a Submission |
 
-Workflow bounds Definition size and runtime instances per Definition node and WorkItem. See [OpenAPI](../openapi.yaml) for exact limits and request constraints.
+Kairos limits the number of nodes and Relations in each Definition. Within a WorkItem, the Task instance limit applies separately to each node. See [OpenAPI](../openapi.yaml) for exact limits.
 
 ## When a Task Becomes a Candidate
 
-A runtime Task is claimable only when:
+A Task instance must meet all of the following conditions before it can be claimed.
 
 ```text
 state = pending
@@ -50,33 +44,34 @@ state = pending
 + executor kind and Agent role match
 ```
 
-Workflow candidates are not filtered by Blackboard tags. When several are legal, a Human, proactive Agent, or Agent Daemon may choose any and create a Claim.
+Workflow candidates are not filtered by Blackboard tags. When several Tasks qualify, a Human, Agent, or Agent Daemon may claim any one of them.
 
-## Optional Work and Review: Decisions Reserved for Execution
+## Optional Steps and Review
 
-An executor submits its decisions for currently reachable optional targets with the current Task. Kairos applies them through the Definition's relation partitions; the executor does not construct a new graph.
+When submitting a Task, the executor decides which eligible optional steps to skip. Kairos applies those decisions using the Relations in the Definition.
 
-When multiple predecessor paths meet at one optional target, every relevant path must choose skip for it to be skipped. Any keep decision creates the Task.
+When several paths meet at an optional step, Kairos skips it only if every relevant branch requests a skip. A single decision to keep the step causes Kairos to create the Task.
 
-This prevents one branch from discarding work that another branch still needs. If two analyses converge on an optional verification Task, a skip from only one analysis is not enough to erase the other analysis's keep decision.
+For example, two analyses may each call for an optional verification step. If one analysis skips verification and the other requires it, verification proceeds.
 
-Review applies to the current Submission. Submission ends the Claim and enters `in_review`; approval then applies the result and progression decisions, while rejection returns the Task to `pending` under a new Claim.
+Review applies to a specific Submission. If review is required, submission ends the current Claim and moves the Task to `in_review`. The result and progression decisions take effect only on approval. Rejection returns the Task to `pending` and requires a new Claim for the revision.
 
 ## Completion and Recovery
 
-A Workflow WorkItem completes when all instantiated Tasks on the selected path have ended and no further Task needs to be created. Unapproved results and unresolved optional decisions do not advance it.
+A WorkItem completes when the Tasks on the selected paths have completed or been skipped, all necessary decisions have taken effect, and no further Tasks need to be created. Submissions awaiting review do not advance the workflow.
 
-After failure, a Human has two recovery paths:
+A Human has two recovery options for a failed WorkItem or an open WorkItem with failed Tasks that have not been replaced.
 
-- **Continue execution** keeps the current WorkItem, successful branches, and history, then creates replacement Task instances for current failed or interrupted work;
-- **Start over** creates a new WorkItem from the same Definition version and original intent. It reuses [original inputs](09-artifacts.md#workitem-inputs) and includes a bounded failure summary and Human instructions.
+- **Continue execution** preserves the WorkItem, successful branches, join progress, and Reviews. Kairos creates replacement instances for failed or interrupted Tasks.
+- **Start over** creates a new WorkItem with the original goal and Definition version. It reuses the [original inputs](09-artifacts.md#workitem-inputs) and includes a length-limited failure summary and the instructions supplied for this recovery. Existing Submissions and Reviews remain on the source WorkItem.
 
-Neither revives old Claims or offers arbitrary-stage replay. See the [API Reference](../api-reference.md) for retry instructions, instance limits, responses, and conflicts.
+New Tasks require new Claims. Ended Claims remain invalid. Neither operation supports restarting at an arbitrary node. See the [API Reference](../api-reference.md#workflow-recovery) for recovery conditions, instance limits, and conflict handling.
 
 ## Workflow Invariants
 
 - A WorkItem remains pinned to one Definition version.
-- Only graph-authorized Tasks are instantiated and claimed.
-- Executors decide only within spaces reserved by the Definition.
-- Historical Task instances, Submissions, Reviews, and Failures are never overwritten by progression or recovery.
-- See [runtime measurements](../workflow-runtime-performance.md) for storage and query boundaries of graph expansion.
+- Only Tasks allowed by the graph can be created and claimed.
+- Executors can choose only among the options specified in the Definition.
+- Progression and recovery never overwrite prior Task instances, Submissions, Reviews, or Failures.
+
+See [runtime measurements](../workflow-runtime-performance.md) for the storage and query costs of graph expansion.

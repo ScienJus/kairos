@@ -1,73 +1,52 @@
 # Kairos Human Interaction Model
 
-People should not have to translate a coordination database before they can decide what to do. The Kairos interface interprets the same WorkItems, Tasks, Claims, and results used by agents, then presents the current situation at a human scale.
+People and Agents share the same WorkItems, Tasks, and Claims. A Human can execute Tasks, review results, accept completed work, recover a Workflow, or cancel a WorkItem.
 
-This is a projection, not a parallel workflow. The interface first explains what is happening and only then offers actions the current person can actually take.
+Kairos checks eligibility, review permissions, and management permissions separately. Available actions depend on the actor's identity, the operation, and the current state of the work.
 
-## Interaction Levels: From Objective to One Action
+## Human Responsibilities
 
-```text
-Workspace → WorkItem → Task Detail → one action
-```
+| Responsibility | Scope |
+| --- | --- |
+| Task execution | Claim an eligible Task, submit a result, release the Task, or report failure |
+| Task review | Decide on a specific Submission and explain any requested revisions |
+| Planning | Create, decompose, extend, or skip Blackboard Tasks |
+| WorkItem completion and acceptance | Submit a Blackboard completion result or decide whether to accept it when human acceptance is required |
+| Workflow recovery | Continue or start over after a Workflow failure |
+| Cancellation | Record the reason and stop a WorkItem that permits cancellation |
 
-- **Workspace** selects an objective and separates current work, history, and Human attention.
-- **WorkItem** presents intent, constraints, execution structure, and overall lifecycle.
-- **Task Detail** presents responsibility, results, history, and currently available actions for one Task.
+## Work Requiring Human Attention
 
-Moving deeper should remove higher-level management information from attention instead of accumulating everything on one dashboard.
+Kairos uses the current user's identity and the state of the work to identify Tasks the user can claim or already holds, Submissions awaiting review, WorkItems awaiting human acceptance, and Workflows that need recovery.
 
-## Workspace and Human Attention
+These items derive directly from WorkItem and Task records and have no independent queue or lifecycle. For example, several failed Tasks in one Workflow produce a single recovery item for that WorkItem. See the [API Reference](../api-reference.md#human-attention) for selection rules.
 
-The Workspace separates:
+## Viewing and Executing Tasks
 
-- unfinished WorkItems;
-- completed, cancelled, and failed history;
-- Tasks, Reviews, WorkItem acceptances, and Workflow recoveries requiring the current Human.
+Task Detail gives authorized viewers the current executor, latest outcome, Artifacts, and history of Reviews and Failures. Execution Context also includes the materials and decisions needed to perform the Task. A Human must be eligible to execute the Task to read this context. While the Task is in progress, the Human must also hold the active Claim.
 
-Human attention is a server-computed action projection over domain state, not an independent queue or lifecycle. It contains work the current Human may Claim or already owns, plus pending Reviews, acceptances, and one recovery action per affected Workflow. Recovery belongs to the WorkItem even when several Tasks failed. See the [API reference](../api-reference.md#human-attention) for selection and replacement rules.
+Clients use the `capabilities` returned by the server to display available actions. They cannot infer permissions from state, history, or actor IDs. If another executor claims a Task after the query, an attempt to claim it may conflict. The server checks permissions and state again on each request.
 
-## WorkItem Projection: Reading the Current Situation
+## Review, Acceptance, and Intervention
 
-A WorkItem page leads with intent and the current execution situation:
+**Review** applies to one Task Submission. Approval completes the Task. Rejection reopens it, and the next executor can consult the original Submission and revision guidance.
 
-- Workflow uses a graph combining Definition nodes, runtime Task instances, and committed decisions;
-- Blackboard uses a Task hierarchy for the evolving plan; Relations remain advisory rather than blocking dependencies;
-- failure, cancellation, acceptance, and terminal status are WorkItem facts, not frontend guesses derived from Task counts.
+**Acceptance** applies to the overall result of a Blackboard WorkItem. The person responsible for acceptance evaluates the result against the WorkItem objective and acceptance criteria. Even if all Task Reviews have passed, WorkItem acceptance may still be pending. See [Blackboard Mode](05-blackboard.md).
 
-The UI may collapse or summarize complex history, but it must not rewrite facts or present an uninstantiated Workflow node as executable work.
+**Recovery and cancellation** apply to the entire WorkItem. A Human can continue a Workflow after failure, preserving completed work, or [start over](04-workflow.md#completion-and-recovery) in a new WorkItem. Cancellation ends active Claims and preserves prior execution history.
 
-## Task Detail: Looking Inside One Task
+## History and Traceability
 
-Viewing and executing a Task are separate permissions:
+The workspace distinguishes ongoing work, past work, and items requiring human attention. The WorkItem records overall state and Task structure. Task Detail retains the history of Claims, Submissions, Reviews, and Failures. WorkItem events record the sequence of changes.
 
-- the **Detail projection** gives an allowed viewer responsibility, latest outcome, Artifacts, Review/Failure history, and capabilities;
-- the **Execution Context** gives an eligible Human or Agent the context required to perform the Task.
+The console may summarize history. Workflow nodes without a Task instance cannot be marked as claimable. The console must use the WorkItem's recorded status and cannot infer it from Task counts.
 
-The frontend renders actions from backend capabilities instead of reconstructing domain permissions from state, history, or actor IDs. The backend still revalidates every command because capabilities are only a current snapshot.
-
-## Human Actions on the Shared Lifecycle
-
-On the same durable model, a Human may:
-
-- Claim, submit, release, or fail a Task;
-- review a Submission and leave revision guidance;
-- create, decompose, append, or skip Blackboard Tasks;
-- submit or accept Blackboard completion;
-- continue a failed Workflow or create a new WorkItem from the original intent;
-- cancel a WorkItem that still permits mutation.
-
-Actions need explicit success, conflict, and failure feedback. A network error must not appear as “not authorized” or clear unsubmitted input.
-
-## History and Traceability Beyond the Screen
-
-Claim, Submission, Review, and Failure histories are authoritative Task records. A UI may choose which summaries to show by default, but “not displayed” must never be described as “does not exist.”
-
-WorkItem events support audit and later projections. Business state remains authoritative in the WorkItem, Task, Claim, and associated records.
+Clients should confirm successful operations. On failure, they must distinguish conflicts, authorization failures, and network errors. They must retain unsubmitted input when a connection fails.
 
 ## Interaction Invariants
 
 - Permission to view does not imply permission to execute.
-- UI capabilities are snapshots, not authorization credentials.
-- People and agents mutate one lifecycle rather than parallel state machines.
+- `capabilities` reflect the state at query time and cannot authorize a request.
+- Humans and Agents share the same work state and lifecycle.
 - Current work and history are presented separately, but history remains accessible.
-- The backend projects complex domain judgment; the frontend presents it and collects intent.
+- The server determines which actions are valid. Clients present those actions and convey the user's choice.

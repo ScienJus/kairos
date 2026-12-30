@@ -1,47 +1,41 @@
 # Kairos Workflow 模式
 
-Workflow 适合那些在执行前就能说明主要步骤和依赖的工作。这里的图不只是展示，它会决定哪些运行时 Task 可以出现，以及它们何时能够推进。
+Workflow 适用于主要步骤和依赖关系可以预先确定的工作。流程定义规定了可执行的路径，以及每个步骤在什么条件下可以开始。
 
-为了让这份承诺保持稳定，每个 WorkItem 都绑定一个不可变的 Definition 版本。后续编辑可以改善未来的工作，却不会悄悄改变正在执行的规则。
+## 流程定义与任务实例
 
-## Definition 与运行时事实
+流程定义（Workflow Definition）包含任务定义、任务关系和起始节点。创建工作项时，Kairos 绑定流程定义的 ID 和版本。后续版本不会改变正在执行的工作项。
 
-Workflow Definition 包含 Task Definition、Relation 和起始节点。WorkItem 创建时绑定 Definition ID 与 Version；新版本不会改变已运行 WorkItem。
+任务定义描述流程中的一个节点。流程到达该节点时，Kairos 才会创建可供执行的任务实例。循环可以让同一节点产生多个实例，每个实例都有独立的领取、提交和审核记录。
 
-Definition 是规则，运行时 Task 是事实。界面可以将两者合并展示，但未到达的 Definition 节点不是可 Claim 的 Task。循环节点可以产生多个 Task 实例，每个实例保留独立 Claim、Submission 和历史。
+任务关系可以附带简短标签（`label`）和选择说明（`agent_guidance`）。说明用于解释已有路径，不会增加新的分支条件。
 
-Relation 可以附带简短 `label` 和供执行者理解推进选择的 `agent_guidance`。Guidance 只解释已经合法的路径，不创建额外条件分支。
+## 流程推进
 
-## Workflow 推进：图如何运行
+在无环路径上，各个分支可以独立推进。到达汇合点时，Kairos 会等待本次汇合所依赖的前置任务实例全部完成或跳过，再根据各分支的决策确定是否创建下游任务。
 
-普通无环关系表示：一个节点的所有具体前置实例结束后，该节点才能产生新 Task。并行分支独立推进，汇合节点等待它们对应的具体实例。
+对于循环，Kairos 根据图结构将当前节点的出边分组。执行者每次只能选择一组。
 
-循环中的选择按结构编译为：
+- 每条留在循环内的出边各自构成一个**继续组（Continue Group）**。选中该组后，流程保留这条边指向的步骤。
+- 所有离开循环的出边共同构成一个**退出组（Exit Group）**。选中该组后，Kairos 保留必需步骤，执行者决定跳过哪些可选步骤。
 
-- 每条留在当前循环的出边各形成一个 Continue Group；
-- 离开循环的出边合并为一个 Exit Group；
-- Continue Group 与 Exit Group 互斥，执行者只选一组；
-- Continue Group 的目标直接保留；Exit Group 内 required 目标自动保留，optional 目标由执行者判断。
+每个循环必须有出口。例如，调查节点可以继续下一轮调查，也可以退出循环并进入发布。每轮调查都会创建新的任务实例。流程定义可以包含循环，但执行历史中的关系连接的是各次执行的具体实例，因此仍然构成有向无环图。
 
-循环必须有出口，运行时 Task Graph 只连接具体实例，因此历史始终为无环图。
-
-例如，调查节点可以进入下一轮调查，也可以退出并进入发布。选择继续会创建新的运行时 Task 实例，而不是重新打开或覆盖上一轮。Definition 可以包含循环，记录下来的执行历史仍保持无环。
-
-## Task Definition 控制什么
+## 任务定义
 
 | 配置 | 含义 |
 | --- | --- |
-| `executor` | 允许 Human、Agent 或两者执行 |
-| `allowed_roles` | 允许的 Agent Role；不限制 Human |
-| required / optional | required 路径必须执行；optional 在配置的决策点可跳过 |
-| Review policy | 不需要、执行者判断，或必须 Human Review |
-| Artifact requirements | 声明 Submission 必须附带的交付物 |
+| `executor` | 允许由人、Agent 或两者中的任意一方执行 |
+| `allowed_roles` | 限定 Agent 的角色，对人不设角色限制 |
+| `required` / `optional` | 选中路径上的必需步骤必须执行，可选步骤可在指定的决策点跳过 |
+| 审核策略 | 无需审核、由执行者决定是否请求审核，或必须由人审核 |
+| 交付要求 | 声明提交结果时必须附带的 [Artifact](09-artifacts.zh-CN.md) |
 
-Workflow 限制一个 Definition 的 Task/Relation 规模，并按每个 Definition 节点限制单个 WorkItem 中可产生的 Task 实例数。精确上限与请求约束以 [OpenAPI](../openapi.yaml) 为准。
+Kairos 限制每份流程定义中的节点数和关系数。对于同一个工作项，每个节点单独计算可创建的任务实例数。具体限制见 [OpenAPI](../openapi.yaml)。
 
-## Task 何时成为候选
+## 任务的领取条件
 
-一个已产生 Task 需同时满足以下条件才能被领取：
+任务实例须同时满足以下条件才能被领取。
 
 ```text
 state = pending
@@ -50,33 +44,34 @@ state = pending
 + executor kind and Agent role match
 ```
 
-Workflow 候选不按 Blackboard tags 过滤。多个 Task 同时满足条件时，人、主动 Agent 或 Agent Daemon 可以选择任意合法候选并建立 Claim。
+Workflow 不按 Blackboard 标签筛选候选任务。多项任务同时符合条件时，人、Agent 或 Agent Daemon 可以选择其中任意一项领取。
 
-## Optional 与 Review：留给执行阶段的决定
+## 可选步骤与审核
 
-执行者在提交当前 Task 时同时提交对本次可判断 optional 目标的意图。Kairos 根据 Definition 分区和展开路径，执行者不直接构造新图。
+执行者提交当前任务时，一并决定是否跳过本次可选的后续步骤。Kairos 根据流程定义中的关系和这些决策推进流程。
 
-当多条前置路径汇合到同一 optional 目标时，所有相关路径都选择跳过才会跳过；任一路径选择保留就产生 Task。
+多条路径汇合到同一个可选步骤时，只有所有相关分支都选择跳过，Kairos 才会跳过该步骤。只要有一个分支要求保留，Kairos 就会创建对应的任务。
 
-这样，一条分支就不能丢弃另一条分支仍然需要的工作。若两项分析汇合到一个 optional 验证 Task，只有其中一项选择跳过，并不足以覆盖另一项的保留决定。
+例如，两项分析都可以要求复核。即使其中一项选择跳过，只要另一项要求复核，流程仍会进入复核步骤。
 
-Review 作用于当前 Submission。需审核时，提交结束 Claim 并进入 `in_review`；通过后才应用结果和推进决策，拒绝后回到 `pending` 并由新 Claim 修改。
+审核针对一次具体的提交（Submission）。需要审核时，提交会结束当前 Claim，任务进入 `in_review`。审核通过后，结果和流程决策才生效。审核退回后，任务回到 `pending`，修改前需重新领取。
 
 ## 完成与恢复
 
-当已选路径上所有已产生 Task 结束，且没有后续 Task 需要产生时，WorkItem 完成。未通过 Review 的结果和未定案 optional 决策不参与推进。
+所选路径上的任务都已完成或跳过、所有必要的决策都已生效，且没有后续任务待创建时，工作项完成。仍在审核中的提交不会推动流程前进。
 
-Workflow 失败后有两种 Human 恢复路径：
+工作项已失败，或仍在执行中且有尚未被替代的失败任务时，用户可以选择以下两种恢复方式。
 
-- **继续执行**：保留当前 WorkItem、成功分支和历史，为当前失败或中断的工作创建替代 Task 实例；
-- **从头执行**：使用同一 Definition 版本和原始目标创建新 WorkItem，复用[原始输入](09-artifacts.zh-CN.md#workitem-原始输入)，携带有界失败摘要与 Human 说明。
+- **继续执行** 保留原工作项、成功分支、汇合进度和审核记录，为失败或中断的任务创建替代实例。
+- **从头执行** 按原目标和同一版本的流程定义创建新工作项，复用[原始输入](09-artifacts.zh-CN.md#workitem-原始输入)。新工作项包含长度受限的失败摘要和本次提供的恢复说明。原有提交和审核记录留在原工作项中。
 
-两种路径都不复活旧 Claim，也不提供任意阶段回放。重试指引、实例上限、响应与冲突语义见 [API 参考](../api-reference.zh-CN.md)。
+恢复后，新任务需要重新领取。已结束的 Claim 保持失效。两种方式都不支持指定任意节点作为重启起点。恢复条件、实例上限和冲突处理见 [API 参考](../api-reference.zh-CN.md#workflow-恢复)。
 
 ## Workflow 不变量
 
-- WorkItem 始终绑定同一 Definition 版本。
-- 只有结构允许的 Task 才会被产生和领取。
-- 执行者只在 Definition 预留的决策空间内自主判断。
-- 历史 Task 实例、Submission、Review 和 Failure 不因后续推进或恢复被覆盖。
-- 运行时扩展的存储与查询边界见[性能测量](../workflow-runtime-performance.md)。
+- 工作项始终绑定同一版本的流程定义。
+- 只有流程定义允许的任务才能创建和领取。
+- 执行者只能在流程定义预留的决策范围内选择路径。
+- 流程推进和恢复不会覆盖已有的任务实例、提交、审核和失败记录。
+
+有关运行时任务图的存储与查询开销，见[性能测量](../workflow-runtime-performance.md)。
