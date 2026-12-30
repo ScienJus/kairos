@@ -1,34 +1,36 @@
 # Kairos Blackboard Mode
 
-Some work begins with a clear objective but no honest way to predict the full path. Forcing it into a fixed Workflow only hides uncertainty in vague steps. Blackboard keeps the objective durable while allowing the plan to emerge from evidence.
+Blackboard supports work with a defined objective and a plan that develops during execution. A WorkItem can start with no Tasks. People and Agents can add Tasks, decompose them, and record a suggested order of execution.
 
-A WorkItem may therefore start with no Tasks at all. People and agents add Tasks, hierarchy, and advisory Relations as they learn, but they must still make an explicit, reviewable decision when they believe the objective is complete.
+A collaborator submits the completion result for the WorkItem separately. The WorkItem can remain open after all its Tasks have ended.
 
-## A Plan That Can Grow
+## Plans and Versions
 
-A Blackboard Definition supplies default description, Agent guidance, suggested tags, and acceptance policy, but not a complete Task Graph.
+A Blackboard Definition supplies a description, Agent guidance, and suggested tags. The acceptance policy is set when the WorkItem is created. Collaborators build and extend the Task Graph within that WorkItem.
 
-WorkItem Version is a server-maintained structural revision. Concurrent collaborators may append distinct Tasks or Relations and have the operations serialize successfully; Task lifecycle changes still use Task Version. Resource creation uses `operation_id` to replay safely after a lost response.
+The server maintains a WorkItem version to track changes to the plan. When collaborators add different Tasks or Relations concurrently, the server can apply the changes in sequence. Changes to the state of an individual Task still use the Task version.
 
-## How Collaborators Change the Plan
+For creation operations that require an `operation_id`, a caller can retry with the same ID and parameters after a lost response without creating a duplicate resource.
 
-Collaborators may:
+## Changing the Plan
 
-- create a top-level Task;
-- decompose a claimed Task with no result into initial children;
-- append children while an aggregate remains open;
-- append advisory Relations between Tasks;
-- skip an obsolete, unclaimed Task.
+Collaborators can change the Task Graph in several ways.
 
-Decomposition ends the parent Claim and moves the parent to `waiting_children`. The parent produces no Submission; its children collectively express completion.
+- Create a top-level Task in the WorkItem.
+- Decompose a claimed Task that has no Submissions, Reviews, or Failures.
+- Add children while a parent Task is waiting for its children.
+- Add advisory Relations between Tasks.
+- Skip a pending, unclaimed Task that is no longer needed and record the reason.
 
-Tasks and Relations created by a Harness through Executor Credentials become shared facts once committed. They do not roll back if the originating Claim later fails or releases.
+Decomposition ends the parent Claim and moves the parent Task to `waiting_children`. The parent completes when all children have completed or been skipped. It produces no Submission of its own.
 
-## Relations and Candidates: Advice, Not Hidden Dependencies
+Tasks and Relations that a Harness creates with an Executor Credential become visible to collaborators once committed. They persist even if the executor later reports failure or releases the Claim.
 
-A Blackboard Relation suggests progression. It helps an executor interpret context but does not block a later Task while a predecessor is unfinished. Existing Relations are immutable; changed plans are expressed through appended structure and Skip reasons.
+## Relations and Candidates
 
-An ordinary Task is a candidate when:
+A Relation suggests an order of execution. An executor can start a later Task while a predecessor remains unfinished. Existing Relations cannot be changed or removed. Collaborators record changes of plan by adding Tasks or Relations and explaining why they skip obsolete Tasks.
+
+An ordinary Task must meet the following conditions to become a candidate.
 
 ```text
 state = pending
@@ -37,21 +39,21 @@ state = pending
 + executor kind, Agent role, and queried tags match
 ```
 
-When the Blackboard is empty, converged, or awaiting Agent acceptance, the WorkItem itself produces a coordination candidate. An Agent creates a Coordination Claim before reading full context and deciding to create work, submit completion, or accept it.
+An `open` WorkItem produces a [coordination candidate](03-coordination-semantics.md) when the graph is empty or all Tasks have completed or been skipped. A WorkItem awaiting Agent acceptance produces an acceptance candidate. An Agent acquires a Coordination Claim before reading the full context and making a decision.
 
-## Reviewing an Individual Result
+## Task Review
 
-An executor may request Human Review at submission, and a Human may require the current Task's next Submission to enter Review.
+An executor can request human review at submission. A Human may also require review of a Task's next Submission in advance.
 
-Submission ends the Claim and enters `in_review`. Approval completes the Task; rejection returns it to `pending`, retaining every Submission, Review, and feedback record.
+If review is required, submission ends the current Claim and moves the Task to `in_review`. Approval completes the Task. Rejection returns it to `pending`. Kairos retains every Submission, Review, and comment.
 
-## Deciding That the Objective Is Complete
+## WorkItem Completion and Acceptance
 
-All Tasks being completed or skipped means only that the current plan converged; the WorkItem stays `open`. A collaborator must either create follow-up work or submit a durable WorkItem completion result.
+The WorkItem stays `open` when all Tasks have completed or been skipped. A collaborator can add follow-up Tasks or submit a completion result for the WorkItem.
 
-Imagine an investigation whose original Tasks are all complete, but the final evidence reveals that a rollout check is still needed. Automatic completion would close the WorkItem too early. Blackboard instead presents a coordination decision: add that check, or state why the existing result is sufficient and submit completion.
+For example, the findings of a completed investigation may call for a rollout check. A collaborator can add that Task without reopening the WorkItem.
 
-Only then does `acceptance_mode` apply:
+Once a collaborator submits a completion result, Kairos applies the `acceptance_mode` policy.
 
 | Mode | Result |
 | --- | --- |
@@ -59,11 +61,11 @@ Only then does `acceptance_mode` apply:
 | `agent` | Produce an Agent acceptance candidate |
 | `human` | Enter Human acceptance |
 
-An acceptance actor may accept completion. An Agent acceptance actor may instead create a Task, discard the proposal, and reopen execution.
+Acceptance completes the WorkItem. While Agent acceptance is pending, the Agent holding the Coordination Claim or a Human can also create a new Task. Doing so withdraws the current completion proposal and returns the WorkItem to execution.
 
 ## Blackboard Invariants
 
-- Committed Tasks, Relations, Submissions, Reviews, and Artifacts are never overwritten by a new plan.
-- Relations remain advisory rather than hard blocking conditions.
-- Coordination Claims protect analysis of an empty graph, completion, and Agent acceptance.
-- The WorkItem completes only after an explicit result passes its acceptance policy.
+- Plan changes never overwrite committed Tasks, Relations, Submissions, Reviews, or Artifacts.
+- Relations remain advisory and never block subsequent Tasks.
+- Agents must hold the corresponding Coordination Claim to plan on an empty graph, decide on completion, or perform acceptance.
+- A WorkItem completes only after a collaborator submits an explicit result and the acceptance policy is satisfied.
